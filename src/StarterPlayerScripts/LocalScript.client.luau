@@ -8663,9 +8663,12 @@ end)
 do
 	local mapeoDonaciones = {
 		[1] = {imagen = "rbxassetid://100549755903436", label = "+3", color = Color3.fromRGB(80, 45, 55)},
+		[2] = {imagen = "", label = "+30", color = Color3.fromRGB(80, 45, 55)},
 		[3] = {imagen = "rbxassetid://134952585226393", label = "+80", color = Color3.fromRGB(80, 45, 55)},
 		[4] = {imagen = "rbxassetid://128481482662550", label = "+300", color = Color3.fromRGB(80, 45, 55)},
 		[5] = {imagen = "", label = "WIN", color = Color3.fromRGB(255, 215, 0)},
+		[6] = {imagen = "", label = "-3", color = Color3.fromRGB(45, 55, 80)},
+		[7] = {imagen = "", label = "-30", color = Color3.fromRGB(45, 55, 80)},
 		[8] = {imagen = "rbxassetid://97734759183852", label = "-80", color = Color3.fromRGB(45, 55, 80)},
 		[9] = {imagen = "rbxassetid://136828306704086", label = "-300", color = Color3.fromRGB(45, 55, 80)},
 		[0] = {imagen = "", label = "-1W", color = Color3.fromRGB(150, 50, 50)},
@@ -8693,7 +8696,7 @@ do
 
 	local contenedor = Instance.new("Frame")
 	contenedor.Name = "ContenedorCola"
-	contenedor.Size = UDim2.new(0, 70, 0, 540)
+	contenedor.Size = UDim2.new(0, 230, 0, 540)
 	contenedor.Position = UDim2.new(0, 20, 0.5, -270)
 	contenedor.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
 	contenedor.BackgroundTransparency = 0.4
@@ -8751,11 +8754,11 @@ do
 	btnMinimizar.MouseButton1Click:Connect(function()
 		minimizado = not minimizado
 		if minimizado then
-			contenedor.Size = UDim2.new(0, 70, 0, 28)
+			contenedor.Size = UDim2.new(0, 230, 0, 28)
 			listaFrame.Visible = false
 			btnMinimizar.Text = "+"
 		else
-			contenedor.Size = UDim2.new(0, 70, 0, 540)
+			contenedor.Size = UDim2.new(0, 230, 0, 540)
 			listaFrame.Visible = true
 			btnMinimizar.Text = "−"
 		end
@@ -8776,6 +8779,8 @@ do
 		bordeFrame.CornerRadius = UDim.new(0, 5)
 		bordeFrame.Parent = frame
 
+		-- Icono de la donacion, si tiene
+		local offsetNombre = 6
 		if mapeo.imagen ~= "" then
 			local img = Instance.new("ImageLabel")
 			img.Size = UDim2.new(0, 26, 0, 26)
@@ -8784,34 +8789,79 @@ do
 			img.Image = mapeo.imagen
 			img.ScaleType = Enum.ScaleType.Fit
 			img.Parent = frame
+			offsetNombre = 32
+		end
 
-			local nombreLbl = Instance.new("TextLabel")
-			nombreLbl.Size = UDim2.new(1, -32, 1, 0)
-			nombreLbl.Position = UDim2.new(0, 32, 0, 0)
-			nombreLbl.BackgroundTransparency = 1
-			nombreLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-			nombreLbl.TextStrokeTransparency = 0
-			nombreLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-			nombreLbl.TextScaled = true
-			nombreLbl.Font = Enum.Font.GothamBold
-			nombreLbl.Text = item.nombre ~= "" and item.nombre:sub(1, 8) or ""
-			nombreLbl.TextXAlignment = Enum.TextXAlignment.Left
-			nombreLbl.Parent = frame
-		else
+		local function nuevaEtiqueta(nombreInstancia, posicion, tamano, alineacion)
 			local lbl = Instance.new("TextLabel")
-			lbl.Size = UDim2.new(1, -4, 1, 0)
-			lbl.Position = UDim2.new(0, 2, 0, 0)
+			lbl.Name = nombreInstancia
+			lbl.Position = posicion
+			lbl.Size = tamano
 			lbl.BackgroundTransparency = 1
 			lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 			lbl.TextStrokeTransparency = 0
 			lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-			lbl.TextScaled = true
 			lbl.Font = Enum.Font.GothamBold
-			lbl.Text = mapeo.label
+			lbl.TextXAlignment = alineacion
 			lbl.Parent = frame
+			return lbl
 		end
 
+		-- Nombre del donante. Sin TextScaled para poder truncar nombres largos.
+		local lblNombre = nuevaEtiqueta(
+			"Nombre",
+			UDim2.new(0, offsetNombre, 0, 4),
+			UDim2.new(1, -(offsetNombre + 96), 1, -8),
+			Enum.TextXAlignment.Left
+		)
+		lblNombre.TextSize = 14
+		lblNombre.TextTruncate = Enum.TextTruncate.AtEnd
+		lblNombre.Text = item.nombre ~= "" and item.nombre or "anon"
+
+		-- Que donacion fue, en palabras (+3, WIN, RULETA...)
+		local lblEtiqueta = nuevaEtiqueta(
+			"Etiqueta",
+			UDim2.new(1, -94, 0, 4),
+			UDim2.new(0, 44, 1, -8),
+			Enum.TextXAlignment.Center
+		)
+		lblEtiqueta.TextScaled = true
+		lblEtiqueta.Text = mapeo.label
+
+		-- El numero crudo que manda el servidor
+		local lblNumero = nuevaEtiqueta(
+			"Numero",
+			UDim2.new(1, -48, 0, 4),
+			UDim2.new(0, 22, 1, -8),
+			Enum.TextXAlignment.Center
+		)
+		lblNumero.TextScaled = true
+		lblNumero.TextColor3 = Color3.fromRGB(210, 210, 210)
+		lblNumero.Text = "#" .. tostring(item.teclaNum)
+
+		-- Cuantas mando: solo se ve cuando hay mas de una agrupada
+		local lblCantidad = nuevaEtiqueta(
+			"Cantidad",
+			UDim2.new(1, -24, 0, 4),
+			UDim2.new(0, 22, 1, -8),
+			Enum.TextXAlignment.Center
+		)
+		lblCantidad.TextScaled = true
+		lblCantidad.TextColor3 = Color3.fromRGB(255, 255, 160)
+		lblCantidad.Text = "x" .. tostring(item.cantidad)
+		lblCantidad.Visible = item.cantidad > 1
+
+		item.lblCantidad = lblCantidad
+
 		return frame
+	end
+
+	-- Refresca el contador cuando se agrupa una donacion nueva en una fila existente.
+	local function actualizarEntrada(item)
+		if item.lblCantidad and item.lblCantidad.Parent then
+			item.lblCantidad.Text = "x" .. tostring(item.cantidad)
+			item.lblCantidad.Visible = item.cantidad > 1
+		end
 	end
 
 	local function actualizarColorEntrada(item)
@@ -8842,11 +8892,27 @@ do
 	end
 
 	function _G.agregarColaVisual(teclaNum, nombre)
+		nombre = nombre or ""
+
+		-- Agrupar: si la ultima fila es de la misma persona, con la misma donacion,
+		-- y todavia no empieza a procesarse, se suma ahi en vez de abrir otra fila.
+		local ultimo = donacionesCola[#donacionesCola]
+		if ultimo and ultimo.estado == "esperando"
+			and ultimo.teclaNum == teclaNum and ultimo.nombre == nombre then
+			ultimo.cantidad = ultimo.cantidad + 1
+			ultimo.restantes = ultimo.restantes + 1
+			ultimo.timestamp = tick()
+			actualizarEntrada(ultimo)
+			return ultimo.id
+		end
+
 		idCounter = idCounter + 1
 		local item = {
 			id = idCounter,
 			teclaNum = teclaNum,
-			nombre = nombre or "",
+			nombre = nombre,
+			cantidad = 1,
+			restantes = 1,
 			estado = "esperando",
 			timestamp = tick(),
 			frame = nil,
@@ -8865,6 +8931,13 @@ do
 	local function marcarSiguienteComoMostrada()
 		for _, item in ipairs(donacionesCola) do
 			if item.estado == "esperando" or item.estado == "procesando" then
+				item.restantes = item.restantes - 1
+				if item.restantes > 0 then
+					-- La fila agrupa varias donaciones y aun quedan por mostrar.
+					item.estado = "procesando"
+					actualizarColorEntrada(item)
+					return true
+				end
 				item.estado = "mostrada"
 				actualizarColorEntrada(item)
 				eliminarEntrada(item, 5)
@@ -8912,6 +8985,7 @@ do
 				task.wait(0.3)
 				for _, item in ipairs(donacionesCola) do
 					if item.estado == "procesando" then
+						item.restantes = 0
 						item.estado = "mostrada"
 						actualizarColorEntrada(item)
 						eliminarEntrada(item, 5)
