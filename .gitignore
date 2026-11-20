@@ -1,0 +1,20 @@
+# Builds de Rojo
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+!src/**/*.rbxm
+!src/**/*.rbxmx
+
+# Sourcemap para luau-lsp
+sourcemap.json
+
+# Wally
+/Packages
+/ServerPackages
+/DevPackages
+wally.lock
+
+# Varios
+.DS_Store
+Thumbs.db

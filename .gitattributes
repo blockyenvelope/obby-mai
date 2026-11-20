@@ -1,0 +1,15 @@
+# Finales de línea: LF en el repo, siempre.
+* text=auto eol=lf
+
+# Luau y configuración
+*.luau text eol=lf
+*.lua  text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.md   text eol=lf
+
+# Binarios de Roblox: git no los toca
+*.rbxl  binary
+*.rbxlx binary
+*.rbxm  binary
+*.rbxmx binary
