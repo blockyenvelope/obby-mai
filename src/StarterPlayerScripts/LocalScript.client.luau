@@ -8,26 +8,12 @@ local camera = workspace.CurrentCamera
 -- Carpeta donde estan tus plataformas
 local folder = workspace:WaitForChild("Platforms")
 
--- Debounce
-local isMoving = false
+-- Estado compartido del cliente (ver Estado.luau)
+local Estado = require(script.Parent.Estado)
 
--- Variables globales
-local lastSafePlatform = nil
-local nivelLabel = nil
-local lastReachedIndex = 1
-local winsActuales = 0
-local winsMaximas = 10
-local enConteoFinal = false
-local conteoFinalValor = 10
-local conteoFrame = nil
-local conteoLabel = nil
-local winsLabel = nil
-local enWinPlatform = false
-local winCooldown = false
-local lastNotaPlayed = 0
-local colaEpica = {}
+
+-- Las variables de estado viven ahora en el modulo Estado
 local donacionDioEpica
-local zaWarudoActivo = false
 local donacionWinEpica
 local donacionQuitarWin
 local moverNiveles
@@ -36,32 +22,7 @@ local donacionGatoBotas
 local verificarKickCountdown
 local descontarWinsInmediato
 local ejecutarRuleta
-local fovDonacion = 70
-local volumenDonacion = 100
-local contadorWinMenos = 1000
-local contadorWinMenosMax = 1000
-local contadorWinMenosLabel = nil
-local enEscudo = false
-local kickCountdownActivo = false
-local kickCountdownValor = 30
-local kickCountdownFrame = nil
-local kickCountdownLabel = nil
-local siguienteTipoForzado = nil
-local colaDonacion3 = {}
-local colaDonacion4 = {}
-local colaDonacion8 = {}
-local colaDonacion9 = {}
-local colaDonacionRuleta = {}
-local colaNombresWin = {}
-local colaNombresQuitar = {}
-local colaNombresCheemGod = {}
-local colaNombresCheemGod10 = {}
-local colaNombresCheemGod30 = {}
-local ruletaActiva = false
-local ocultarNombreRuleta = false
-local colaPostWin = {}  -- donaciones que llegan durante el conteo final
 local nombreDonante = ""
-local currentNombreDonante = ""
 local NombreDonanteEvent = game:GetService("ReplicatedStorage"):WaitForChild("NombreDonanteEvent")
 NombreDonanteEvent.OnClientEvent:Connect(function(nombre)
 	nombreDonante = nombre
@@ -278,7 +239,7 @@ end
 local cameraConnection = nil
 local function activarCamara(hrp)
 	camera.CameraType = Enum.CameraType.Scriptable
-	camera.FieldOfView = fovDonacion
+	camera.FieldOfView = Estado.fovDonacion
 	cameraConnection = RunService.RenderStepped:Connect(function()
 		if hrp then
 			local rightVector = hrp.CFrame.RightVector
@@ -752,55 +713,55 @@ end
 
 -- Cancelar cuenta regresiva
 local function cancelarConteoFinal()
-	if not enConteoFinal then return end
-	enConteoFinal = false
-	enWinPlatform = false
-	conteoFinalValor = 10
-	if conteoFrame then
-		conteoFrame.Visible = false
+	if not Estado.enConteoFinal then return end
+	Estado.enConteoFinal = false
+	Estado.enWinPlatform = false
+	Estado.conteoFinalValor = 10
+	if Estado.conteoFrame then
+		Estado.conteoFrame.Visible = false
 	end
-	if conteoLabel then
-		conteoLabel.Text = "10"
+	if Estado.conteoLabel then
+		Estado.conteoLabel.Text = "10"
 	end
 end
 
 -- Iniciar cuenta regresiva
 local function iniciarConteoFinal()
-	if enConteoFinal then return end
-	if winCooldown then return end
-	enConteoFinal = true
-	enWinPlatform = true
-	conteoFinalValor = 10
-	if conteoFrame then
-		conteoFrame.Visible = true
+	if Estado.enConteoFinal then return end
+	if Estado.winCooldown then return end
+	Estado.enConteoFinal = true
+	Estado.enWinPlatform = true
+	Estado.conteoFinalValor = 10
+	if Estado.conteoFrame then
+		Estado.conteoFrame.Visible = true
 	end
-	if nivelLabel then
-		nivelLabel.Text = "500"
+	if Estado.nivelLabel then
+		Estado.nivelLabel.Text = "500"
 	end
 
 	task.spawn(function()
-		while enConteoFinal and conteoFinalValor > 0 do
-			if conteoLabel then
-				conteoLabel.Text = tostring(conteoFinalValor)
+		while Estado.enConteoFinal and Estado.conteoFinalValor > 0 do
+			if Estado.conteoLabel then
+				Estado.conteoLabel.Text = tostring(Estado.conteoFinalValor)
 			end
 			task.wait(1)
-			conteoFinalValor = conteoFinalValor - 1
+			Estado.conteoFinalValor = Estado.conteoFinalValor - 1
 		end
 
-		if enConteoFinal then
-			winsActuales = winsActuales + 1
-			if winsLabel then
-				winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+		if Estado.enConteoFinal then
+			Estado.winsActuales = Estado.winsActuales + 1
+			if Estado.winsLabel then
+				Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 				verificarKickCountdown()
 			end
 
-			if conteoFrame then conteoFrame.Visible = false end
-			if conteoLabel then conteoLabel.Text = "10" end
+			if Estado.conteoFrame then Estado.conteoFrame.Visible = false end
+			if Estado.conteoLabel then Estado.conteoLabel.Text = "10" end
 
-			winCooldown = true
-			enConteoFinal = false
-			enWinPlatform = false
-			conteoFinalValor = 10
+			Estado.winCooldown = true
+			Estado.enConteoFinal = false
+			Estado.enWinPlatform = false
+			Estado.conteoFinalValor = 10
 
 			resetearColores()
 
@@ -809,11 +770,11 @@ local function iniciarConteoFinal()
 				local parts = getPlatforms()
 				local primeraPlat = parts[1]
 				if primeraPlat then
-					lastSafePlatform = primeraPlat
-					lastReachedIndex = 1
+					Estado.lastSafePlatform = primeraPlat
+					Estado.lastReachedIndex = 1
 					actualizarCielo(1)
-					if nivelLabel then
-						nivelLabel.Text = "1"
+					if Estado.nivelLabel then
+						Estado.nivelLabel.Text = "1"
 					end
 					-- Teleportar directo sobre plat 1 (no al SpawnPoint que puede estar mal alineado)
 					hrp.CFrame = CFrame.new(primeraPlat.Position + Vector3.new(0, 4, 0))
@@ -822,16 +783,16 @@ local function iniciarConteoFinal()
 
 
 			-- Procesar donaciones que llegaron durante el conteo final ANTES de quitar el cooldown
-			if #colaPostWin > 0 then
-				for _, item in ipairs(colaPostWin) do
-					table.insert(colaEpica, item)
+			if #Estado.colaPostWin > 0 then
+				for _, item in ipairs(Estado.colaPostWin) do
+					table.insert(Estado.colaEpica, item)
 				end
-				colaPostWin = {}
-				winCooldown = false  -- ahora sí desbloquear, la cola se va a procesar
+				Estado.colaPostWin = {}
+				Estado.winCooldown = false  -- ahora sí desbloquear, la cola se va a procesar
 
 				-- Disparar el procesamiento de la cola
-				if #colaEpica > 0 then
-					local siguiente = table.remove(colaEpica, 1)
+				if #Estado.colaEpica > 0 then
+					local siguiente = table.remove(Estado.colaEpica, 1)
 					if siguiente == "win" then
 						task.spawn(function() donacionWinEpica("") end)
 					elseif siguiente == "quitar" then
@@ -863,7 +824,7 @@ local function iniciarConteoFinal()
 					elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 						task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 					elseif type(siguiente) == "table" and siguiente.cantidad then
-						currentNombreDonante = siguiente.nombre or ""
+						Estado.currentNombreDonante = siguiente.nombre or ""
 						task.spawn(function() moverNiveles(siguiente) end)
 					elseif type(siguiente) == "number" then
 						task.spawn(function() moverNiveles(siguiente) end)
@@ -871,7 +832,7 @@ local function iniciarConteoFinal()
 				end
 			else
 				task.wait(1)
-				winCooldown = false
+				Estado.winCooldown = false
 			end
 		end
 	end)
@@ -879,8 +840,8 @@ end
 
 -- Donacion epica de Win
 donacionWinEpica = function(nombreWin)
-	if isMoving then return end
-	isMoving = true
+	if Estado.isMoving then return end
+	Estado.isMoving = true
 
 	local character = player.Character or player.CharacterAdded:Wait()
 	local hrp = character:WaitForChild("HumanoidRootPart")
@@ -892,7 +853,7 @@ donacionWinEpica = function(nombreWin)
 	humanoid.JumpHeight = 6.5
 	local sonidoWin = Instance.new("Sound")
 	sonidoWin.SoundId = "rbxassetid://126052937189969"
-	sonidoWin.Volume = volumenDonacion / 100
+	sonidoWin.Volume = Estado.volumenDonacion / 100
 	sonidoWin.Parent = workspace
 	sonidoWin:Play()
 
@@ -987,7 +948,7 @@ donacionWinEpica = function(nombreWin)
 		table.insert(partsConWin, winPlatform)
 	end
 
-	local closestIndex = lastReachedIndex
+	local closestIndex = Estado.lastReachedIndex
 	local targetIndex = #partsConWin
 	local durationPerStep = 0.01
 	local i = closestIndex + 1
@@ -1034,16 +995,16 @@ donacionWinEpica = function(nombreWin)
 			hrp.CFrame = targetCFrame
 
 			if platform.Name == "WinPlatform" then
-				lastReachedIndex = #partsConWin
-				if nivelLabel then
-					nivelLabel.Text = "500"
+				Estado.lastReachedIndex = #partsConWin
+				if Estado.nivelLabel then
+					Estado.nivelLabel.Text = "500"
 				end
 				colorearHasta(#parts)
 			else
-				lastSafePlatform = platform
-				lastReachedIndex = i
-				if nivelLabel then
-					nivelLabel.Text = tostring(i)
+				Estado.lastSafePlatform = platform
+				Estado.lastReachedIndex = i
+				if Estado.nivelLabel then
+					Estado.nivelLabel.Text = tostring(i)
 				end
 				colorearHasta(i)
 			end
@@ -1055,9 +1016,9 @@ donacionWinEpica = function(nombreWin)
 		grupoMascotas:Destroy()
 	end
 
-	winsActuales = winsActuales + 1
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	Estado.winsActuales = Estado.winsActuales + 1
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 		verificarKickCountdown()
 	end
 
@@ -1091,22 +1052,22 @@ donacionWinEpica = function(nombreWin)
 
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
 	if spawnLocation then
-		lastSafePlatform = parts[1]
-		lastReachedIndex = 1
+		Estado.lastSafePlatform = parts[1]
+		Estado.lastReachedIndex = 1
 		actualizarCielo(1)
-		if nivelLabel then
-			nivelLabel.Text = "1"
+		if Estado.nivelLabel then
+			Estado.nivelLabel.Text = "1"
 		end
 		hrp.CFrame = CFrame.new(spawnLocation:GetPivot().Position + Vector3.new(0, 5, 0))
 	end
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
+	Estado.isMoving = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -1138,7 +1099,7 @@ donacionWinEpica = function(nombreWin)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 
 		elseif type(siguiente) == "number" then
@@ -1149,8 +1110,8 @@ end
 
 -- Donacion epica de quitar Win (Gnarpy) - cantidad variable: 1/4/10/30
 donacionQuitarWin = function(nombreQuitar, cantidadWins)
-	if isMoving then return end
-	isMoving = true
+	if Estado.isMoving then return end
+	Estado.isMoving = true
 	cantidadWins = cantidadWins or 1
 	local character = player.Character or player.CharacterAdded:Wait()
 	local hrp = character:WaitForChild("HumanoidRootPart")
@@ -1161,14 +1122,14 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	humanoid.JumpHeight = 0
 	hrp.Anchored = true
 	-- Orientar a Mai hacia adelante antes de activar cámara
-	local platSiguiente = parts[math.clamp(lastReachedIndex + 1, 1, #parts)]
+	local platSiguiente = parts[math.clamp(Estado.lastReachedIndex + 1, 1, #parts)]
 	if platSiguiente then
 		local lookPos = Vector3.new(platSiguiente.Position.X, hrp.Position.Y, platSiguiente.Position.Z)
 		hrp.CFrame = CFrame.lookAt(hrp.Position, lookPos)
 	end
 	local sonidoGnarpy = Instance.new("Sound")
 	sonidoGnarpy.SoundId = "rbxassetid://128971715334462"
-	sonidoGnarpy.Volume = volumenDonacion / 100
+	sonidoGnarpy.Volume = Estado.volumenDonacion / 100
 	sonidoGnarpy.Parent = workspace
 	sonidoGnarpy:Play()
 
@@ -1282,11 +1243,11 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 
 		gnarpyCamConnection:Disconnect()
 
-		lastSafePlatform = parts[1]
-		lastReachedIndex = 1
+		Estado.lastSafePlatform = parts[1]
+		Estado.lastReachedIndex = 1
 		actualizarCielo(1)
-		if nivelLabel then
-			nivelLabel.Text = "1"
+		if Estado.nivelLabel then
+			Estado.nivelLabel.Text = "1"
 		end
 		hrp.CFrame = CFrame.new(spawnLocation.Position + Vector3.new(0, 8, 0))
 
@@ -1343,8 +1304,8 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 
 	-- Las wins ya se descontaron al inicio (antes de la animacion)
 	-- Solo refrescar UI por seguridad
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 	end
 	verificarKickCountdown()
 	resetearColores()
@@ -1375,13 +1336,13 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	hrp.Anchored = false
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
+	Estado.isMoving = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -1413,7 +1374,7 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 		elseif type(siguiente) == "number" then
 			task.spawn(function() moverNiveles(siguiente) end)
@@ -1423,9 +1384,9 @@ end
 
 -- Donacion epica Dio Brando (-3 wins)
 donacionDioEpica = function()
-	if isMoving then return end
-	isMoving = true
-	zaWarudoActivo = true
+	if Estado.isMoving then return end
+	Estado.isMoving = true
+	Estado.zaWarudoActivo = true
 	local character = player.Character or player.CharacterAdded:Wait()
 	local hrp = character:WaitForChild("HumanoidRootPart")
 	local humanoid = character:WaitForChild("Humanoid")
@@ -1618,18 +1579,18 @@ donacionDioEpica = function()
 
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
 	if spawnLocation then
-		lastSafePlatform = parts[1]
-		lastReachedIndex = 1
+		Estado.lastSafePlatform = parts[1]
+		Estado.lastReachedIndex = 1
 		actualizarCielo(1)
-		if nivelLabel then
-			nivelLabel.Text = "1"
+		if Estado.nivelLabel then
+			Estado.nivelLabel.Text = "1"
 		end
 		hrp.CFrame = CFrame.new(spawnLocation.Position + Vector3.new(0, 3, 0))
 	end
 
-	winsActuales = winsActuales - 3
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	Estado.winsActuales = Estado.winsActuales - 3
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 		verificarKickCountdown()
 	end
 	resetearColores()
@@ -1638,14 +1599,14 @@ donacionDioEpica = function()
 	hrp.Anchored = false
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
-	zaWarudoActivo = false
+	Estado.isMoving = false
+	Estado.zaWarudoActivo = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -1677,7 +1638,7 @@ donacionDioEpica = function()
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 		elseif type(siguiente) == "number" then
 			task.spawn(function() moverNiveles(siguiente) end)
@@ -1861,9 +1822,9 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 
 	-- Reposicionar a Mai sobre la plataforma actual antes del choque
 	local parts = getPlatforms()
-	local platActual = parts[lastReachedIndex]
+	local platActual = parts[Estado.lastReachedIndex]
 	if platActual then
-		local nextIdx = math.clamp(lastReachedIndex + 1, 1, #parts)
+		local nextIdx = math.clamp(Estado.lastReachedIndex + 1, 1, #parts)
 		local nextPlat = parts[nextIdx]
 		local lookPos = Vector3.new(nextPlat.Position.X, platActual.Position.Y + 4, nextPlat.Position.Z)
 		hrp.CFrame = CFrame.lookAt(platActual.Position + Vector3.new(0, 4, 0), lookPos)
@@ -2176,13 +2137,13 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		if cantidadRival == 3 then
 			sonidoRival = Instance.new("Sound")
 			sonidoRival.SoundId = "rbxassetid://126080436228328"
-			sonidoRival.Volume = volumenDonacion / 100
+			sonidoRival.Volume = Estado.volumenDonacion / 100
 			sonidoRival.Parent = workspace
 			sonidoRival:Play()
 		elseif cantidadRival == -3 then
 			sonidoRival = Instance.new("Sound")
 			sonidoRival.SoundId = "rbxassetid://121986722857671"
-			sonidoRival.Volume = volumenDonacion / 100
+			sonidoRival.Volume = Estado.volumenDonacion / 100
 			sonidoRival.Parent = workspace
 			sonidoRival:Play()
 		end
@@ -2588,7 +2549,7 @@ end
 -- Helper: crea sonido segun cantidad de donacion (positiva o negativa)
 local function crearSonidoDonacion(cantidad)
 	local sonido = Instance.new("Sound")
-	sonido.Volume = volumenDonacion / 100
+	sonido.Volume = Estado.volumenDonacion / 100
 	if cantidad == 3 then
 		sonido.SoundId = "rbxassetid://126080436228328"
 	elseif cantidad == 30 then
@@ -2622,18 +2583,18 @@ local function procesarCola(hrp, humanoid, parts)
 		local forzarSaltarEntrada = false
 		if type(item) == "table" then
 			cantidad = item.cantidad
-			siguienteTipoForzado = item.tipo
+			Estado.siguienteTipoForzado = item.tipo
 			forzarSaltarEntrada = item.saltarAnimacion or false
 			if item.nombre then
-				currentNombreDonante = item.nombre
+				Estado.currentNombreDonante = item.nombre
 			end
 		else
 			cantidad = item
 		end
 		currentDirection = cantidad > 0 and 1 or -1
 		currentMovimientosRestantes = math.abs(cantidad)
-		if siguienteTipoForzado then
-			currentCantidadOriginal = siguienteTipoForzado
+		if Estado.siguienteTipoForzado then
+			currentCantidadOriginal = Estado.siguienteTipoForzado
 		else
 			currentCantidadOriginal = cantidad
 		end
@@ -2647,7 +2608,7 @@ local function procesarCola(hrp, humanoid, parts)
 			table.insert(partsConWin, winPlatform)
 		end
 
-		local closestIndex = math.clamp(lastReachedIndex, 1, #partsConWin)
+		local closestIndex = math.clamp(Estado.lastReachedIndex, 1, #partsConWin)
 		local targetIndex = math.clamp(closestIndex + cantidad, 1, #partsConWin)
 		local durationPerStep = calcularDuracion(cantidad)
 		local targetSinClamp = closestIndex + cantidad
@@ -2662,14 +2623,14 @@ local function procesarCola(hrp, humanoid, parts)
 
 		-- ESCUDO: si Mai esta en plataforma 1 y donacion es negativa, consumir escudo
 		if closestIndex <= 1 and cantidad < 0 then
-			enEscudo = true
-			if contadorWinMenosLabel then
-				contadorWinMenosLabel.Visible = true
+			Estado.enEscudo = true
+			if Estado.contadorWinMenosLabel then
+				Estado.contadorWinMenosLabel.Visible = true
 			end
 
 			local movRestantes = math.abs(cantidad)
-			local tipoForzadoActual = siguienteTipoForzado
-			siguienteTipoForzado = nil
+			local tipoForzadoActual = Estado.siguienteTipoForzado
+			Estado.siguienteTipoForzado = nil
 			if not tipoForzadoActual and math.abs(cantidad) ~= 3 and math.abs(cantidad) ~= 30 and math.abs(cantidad) ~= 80 and math.abs(cantidad) ~= 300 then
 				tipoForzadoActual = currentCantidadOriginal
 			end
@@ -2680,25 +2641,25 @@ local function procesarCola(hrp, humanoid, parts)
 			if cantidad == -3 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://121986722857671"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -30 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://102707683080262"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -80 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://108845616723931"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -300 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://139035852104396"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			end
@@ -2959,12 +2920,12 @@ local function procesarCola(hrp, humanoid, parts)
 			end
 
 			while movRestantes > 0 do
-				contadorWinMenos = contadorWinMenos - 1
+				Estado.contadorWinMenos = Estado.contadorWinMenos - 1
 				movRestantes = movRestantes - 1
 				currentMovimientosRestantes = movRestantes
 
-				if contadorWinMenosLabel then
-					contadorWinMenosLabel.Text = tostring(contadorWinMenos)
+				if Estado.contadorWinMenosLabel then
+					Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 				end
 
 				local elapsed = 0
@@ -2999,7 +2960,7 @@ local function procesarCola(hrp, humanoid, parts)
 
 					-- Ejecutar choque visual con movRestantes del escudo
 					local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(
-						hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, currentNombreDonante
+						hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, Estado.currentNombreDonante
 					)
 					-- Limpiar visual del escudo
 					if esferaGanadora ~= esfera and esfera then destruirEsfera(esfera) end
@@ -3010,9 +2971,9 @@ local function procesarCola(hrp, humanoid, parts)
 
 					-- Limpiar estado del escudo
 					escudoCamConnection:Disconnect()
-					if contadorWinMenosLabel then contadorWinMenosLabel.Visible = false end
+					if Estado.contadorWinMenosLabel then Estado.contadorWinMenosLabel.Visible = false end
 					if anclada then hrp.Anchored = false end
-					enEscudo = false
+					Estado.enEscudo = false
 
 					-- Si hay ganador, encolar movimientos restantes
 					if resultado ~= 0 then
@@ -3025,11 +2986,11 @@ local function procesarCola(hrp, humanoid, parts)
 						-- Actualizar nombre al ganador del choque
 						local nombreGanadorChoque
 						if resultado > 0 then
-							nombreGanadorChoque = step > 0 and (currentNombreDonante or "") or (choqueNombreRival or "")
+							nombreGanadorChoque = step > 0 and (Estado.currentNombreDonante or "") or (choqueNombreRival or "")
 						else
-							nombreGanadorChoque = step < 0 and (currentNombreDonante or "") or (choqueNombreRival or "")
+							nombreGanadorChoque = step < 0 and (Estado.currentNombreDonante or "") or (choqueNombreRival or "")
 						end
-						currentNombreDonante = nombreGanadorChoque
+						Estado.currentNombreDonante = nombreGanadorChoque
 						choqueNombreRival = ""
 						currentCantidadOriginal = tipoGanador
 						table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, nombre = nombreGanadorChoque})
@@ -3041,15 +3002,15 @@ local function procesarCola(hrp, humanoid, parts)
 					break
 				end
 
-				if contadorWinMenos <= 0 then
-					contadorWinMenos = contadorWinMenosMax
-					winsActuales = winsActuales - 1
-					if winsLabel then
-						winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+				if Estado.contadorWinMenos <= 0 then
+					Estado.contadorWinMenos = Estado.contadorWinMenosMax
+					Estado.winsActuales = Estado.winsActuales - 1
+					if Estado.winsLabel then
+						Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 						verificarKickCountdown()
 					end
-					if contadorWinMenosLabel then
-						contadorWinMenosLabel.Text = tostring(contadorWinMenos)
+					if Estado.contadorWinMenosLabel then
+						Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 					end
 					break
 				end
@@ -3060,19 +3021,19 @@ local function procesarCola(hrp, humanoid, parts)
 			if not choqueActivo then
 				escudoCamConnection:Disconnect()
 				if esfera then destruirEsfera(esfera) end
-				if contadorWinMenosLabel then
-					contadorWinMenosLabel.Visible = false
+				if Estado.contadorWinMenosLabel then
+					Estado.contadorWinMenosLabel.Visible = false
 				end
 				if rainbowClone then rainbowClone:Destroy() end
 				if calaverasModel then calaverasModel:Destroy() end
 				if kameClone then kameClone:Destroy() end
 				if sonidoDonacion then sonidoDonacion:Destroy() end
 				if anclada then hrp.Anchored = false end
-				enEscudo = false
+				Estado.enEscudo = false
 				currentMovimientosRestantes = 0
 			end
 
-		elseif false and enWinPlatform and cantidad > 0 then
+		elseif false and Estado.enWinPlatform and cantidad > 0 then
 			local winPlat = workspace:FindFirstChild("WinPlatform")
 			if winPlat then
 				hrp.Anchored = true
@@ -3108,7 +3069,7 @@ local function procesarCola(hrp, humanoid, parts)
 					kameClone.Parent = workspace
 					if kameClone:FindFirstChildWhichIsA("BasePart") then kameClone:ScaleTo(0.2) end
 				end
-			elseif cantidad >= 200 or siguienteTipoForzado == 301 then
+			elseif cantidad >= 200 or Estado.siguienteTipoForzado == 301 then
 				local iggyModel = game:GetService("ReplicatedStorage"):FindFirstChild("Iggy")
 				if iggyModel then
 					esfera = iggyModel:Clone()
@@ -3137,33 +3098,33 @@ local function procesarCola(hrp, humanoid, parts)
 					nuevoWind.Parent = workspace
 				end
 			else
-				local tipoForzadoActual = siguienteTipoForzado
-				siguienteTipoForzado = nil
+				local tipoForzadoActual = Estado.siguienteTipoForzado
+				Estado.siguienteTipoForzado = nil
 				esfera = crearEsferaEmpuje(hrp, step, cantidad, tipoForzadoActual)
 			end
 			local sonidoDonacion = nil
 			if cantidad == 3 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://126080436228328"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 30 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://70901515575152"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 80 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://71442359024089"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 300 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://74016940266294"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			end
@@ -3247,7 +3208,7 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 
 				local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(
-					hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, currentNombreDonante
+					hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, Estado.currentNombreDonante
 				)
 
 				if esferaGanadora ~= esfera and esfera then destruirEsfera(esfera) end
@@ -3270,7 +3231,7 @@ local function procesarCola(hrp, humanoid, parts)
 					end
 					-- Actualizar nombre al ganador del choque (siempre rival si gana negativo desde WinPlatform)
 					local nombreGanadorChoque = choqueNombreRival or ""
-					currentNombreDonante = nombreGanadorChoque
+					Estado.currentNombreDonante = nombreGanadorChoque
 					choqueNombreRival = ""
 					table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
 
@@ -3294,8 +3255,8 @@ local function procesarCola(hrp, humanoid, parts)
 		else
 			-- INICIO DEL FLUJO NORMAL
 			local i = closestIndex + step
-			local tipoForzadoActual = siguienteTipoForzado
-			siguienteTipoForzado = nil
+			local tipoForzadoActual = Estado.siguienteTipoForzado
+			Estado.siguienteTipoForzado = nil
 			if not tipoForzadoActual then
 				local absCant = math.abs(cantidad)
 				if absCant ~= 3 and absCant ~= 30 and absCant ~= 80 and absCant ~= 300 then
@@ -3305,8 +3266,8 @@ local function procesarCola(hrp, humanoid, parts)
 			local esfera = crearEsferaEmpuje(hrp, step, cantidad, tipoForzadoActual)
 			local saltarEntrada = (tipoForzadoActual ~= nil) or forzarSaltarEntrada
 			-- Guardar nombre para esta donacion
-			local nombreGuardado = currentNombreDonante or ""
-			currentNombreDonante = nombreGuardado
+			local nombreGuardado = Estado.currentNombreDonante or ""
+			Estado.currentNombreDonante = nombreGuardado
 
 			local function aplicarNombreDonante(modelo)
 				if nombreGuardado == "" or not modelo then return end
@@ -3341,49 +3302,49 @@ local function procesarCola(hrp, humanoid, parts)
 			if cantidad == 3 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://126080436228328"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 30 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://70901515575152"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 80 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://71442359024089"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == 300 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://74016940266294"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -3 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://121986722857671"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -30 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://102707683080262"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -80 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://108845616723931"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()
 			elseif cantidad == -300 then
 				sonidoDonacion = Instance.new("Sound")
 				sonidoDonacion.SoundId = "rbxassetid://139035852104396"
-				sonidoDonacion.Volume = volumenDonacion / 100
+				sonidoDonacion.Volume = Estado.volumenDonacion / 100
 				sonidoDonacion.Parent = workspace
 				sonidoDonacion:Play()	
 			end
@@ -3514,7 +3475,7 @@ local function procesarCola(hrp, humanoid, parts)
 			if anclada then
 				hrp.Anchored = true
 			end
-			if enWinPlatform and step > 0 then
+			if Estado.enWinPlatform and step > 0 then
 				local winPlat = workspace:FindFirstChild("WinPlatform")
 				if winPlat then
 					hrp.Anchored = true
@@ -4070,7 +4031,7 @@ local function procesarCola(hrp, humanoid, parts)
 					local movRestantes = step > 0 and (targetIndex - i + 1) or (i - targetIndex + 1)
 					if movRestantes < 0 then movRestantes = 0 end
 
-					local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, currentNombreDonante)
+					local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, Estado.currentNombreDonante)
 
 					if resultado == 0 then
 						esfera = nil
@@ -4167,7 +4128,7 @@ local function procesarCola(hrp, humanoid, parts)
 						if math.abs(cantidadRival) == 300 then
 							currentCantidadOriginal = nuevoStep * 301
 						end
-						closestIndex = lastReachedIndex
+						closestIndex = Estado.lastReachedIndex
 						targetIndex = closestIndex + (nuevoStep * nuevaCantidad)
 						durationPerStep = calcularDuracion(nuevaCantidad)
 						i = closestIndex + nuevoStep
@@ -4306,17 +4267,17 @@ local function procesarCola(hrp, humanoid, parts)
 
 					if not tweenInterrupted and not choqueActivo then
 						if platform.Name == "WinPlatform" then
-							lastReachedIndex = #partsConWin
-							if nivelLabel then
-								nivelLabel.Text = "500"
+							Estado.lastReachedIndex = #partsConWin
+							if Estado.nivelLabel then
+								Estado.nivelLabel.Text = "500"
 							end
 							colorearHasta(#parts)
 							iniciarConteoFinal()
 						else
-							lastSafePlatform = platform
-							lastReachedIndex = i
-							if nivelLabel then
-								nivelLabel.Text = tostring(i)
+							Estado.lastSafePlatform = platform
+							Estado.lastReachedIndex = i
+							if Estado.nivelLabel then
+								Estado.nivelLabel.Text = tostring(i)
 							end
 							cancelarConteoFinal()
 							actualizarCielo(i)
@@ -4346,10 +4307,10 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 			end
 			-- Si Mai llego a plataforma 1 y quedan movimientos negativos, pasarlos al escudo
-			if lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0 then
-				enEscudo = true
-				if contadorWinMenosLabel then
-					contadorWinMenosLabel.Visible = true
+			if Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0 then
+				Estado.enEscudo = true
+				if Estado.contadorWinMenosLabel then
+					Estado.contadorWinMenosLabel.Visible = true
 				end
 
 				if cameraConnection then
@@ -4368,12 +4329,12 @@ local function procesarCola(hrp, humanoid, parts)
 
 				local movRestantesEscudo = movimientosSobrantes
 				while movRestantesEscudo > 0 do
-					contadorWinMenos = contadorWinMenos - 1
+					Estado.contadorWinMenos = Estado.contadorWinMenos - 1
 					movRestantesEscudo = movRestantesEscudo - 1
 					currentMovimientosRestantes = movRestantesEscudo
 
-					if contadorWinMenosLabel then
-						contadorWinMenosLabel.Text = tostring(contadorWinMenos)
+					if Estado.contadorWinMenosLabel then
+						Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 					end
 
 					local elapsed = 0
@@ -4406,7 +4367,7 @@ local function procesarCola(hrp, humanoid, parts)
 						end
 
 						local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(
-							hrp, esfera, step, movRestantesEscudo, cantidadRival, rainbowClone, currentNombreDonante
+							hrp, esfera, step, movRestantesEscudo, cantidadRival, rainbowClone, Estado.currentNombreDonante
 						)
 
 						if esferaGanadora ~= esfera and esfera then destruirEsfera(esfera) end
@@ -4416,9 +4377,9 @@ local function procesarCola(hrp, humanoid, parts)
 						if sonidoDonacion then sonidoDonacion:Destroy() sonidoDonacion = nil end
 
 						escudoCamConnection2:Disconnect()
-						if contadorWinMenosLabel then contadorWinMenosLabel.Visible = false end
+						if Estado.contadorWinMenosLabel then Estado.contadorWinMenosLabel.Visible = false end
 						if anclada then hrp.Anchored = false end
-						enEscudo = false
+						Estado.enEscudo = false
 
 						if esferaGanadora then esferaGanadora:Destroy() end
 						if rainbowGanador then rainbowGanador:Destroy() end
@@ -4432,11 +4393,11 @@ local function procesarCola(hrp, humanoid, parts)
 							-- Actualizar nombre al ganador del choque
 							local nombreGanadorChoque
 							if resultado > 0 then
-								nombreGanadorChoque = step > 0 and (currentNombreDonante or "") or (choqueNombreRival or "")
+								nombreGanadorChoque = step > 0 and (Estado.currentNombreDonante or "") or (choqueNombreRival or "")
 							else
-								nombreGanadorChoque = step < 0 and (currentNombreDonante or "") or (choqueNombreRival or "")
+								nombreGanadorChoque = step < 0 and (Estado.currentNombreDonante or "") or (choqueNombreRival or "")
 							end
-							currentNombreDonante = nombreGanadorChoque
+							Estado.currentNombreDonante = nombreGanadorChoque
 							choqueNombreRival = ""
 							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
 							activarCamara(hrp)
@@ -4450,15 +4411,15 @@ local function procesarCola(hrp, humanoid, parts)
 						break
 					end
 
-					if contadorWinMenos <= 0 then
-						contadorWinMenos = contadorWinMenosMax
-						winsActuales = winsActuales - 1
-						if winsLabel then
-							winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+					if Estado.contadorWinMenos <= 0 then
+						Estado.contadorWinMenos = Estado.contadorWinMenosMax
+						Estado.winsActuales = Estado.winsActuales - 1
+						if Estado.winsLabel then
+							Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 							verificarKickCountdown()
 						end
-						if contadorWinMenosLabel then
-							contadorWinMenosLabel.Text = tostring(contadorWinMenos)
+						if Estado.contadorWinMenosLabel then
+							Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 						end
 						break
 					end
@@ -4466,16 +4427,16 @@ local function procesarCola(hrp, humanoid, parts)
 					if tweenInterrupted then break end
 				end
 				if not choqueActivo then
-					if contadorWinMenosLabel then
-						contadorWinMenosLabel.Visible = false
+					if Estado.contadorWinMenosLabel then
+						Estado.contadorWinMenosLabel.Visible = false
 					end
 					escudoCamConnection2:Disconnect()
-					enEscudo = false
+					Estado.enEscudo = false
 					currentMovimientosRestantes = 0
 				end
 			end
 			-- Si Mai llego a la WinPlatform y quedan movimientos positivos
-			if enWinPlatform and step > 0 and movimientosSobrantesWin > 0 and esfera then
+			if Estado.enWinPlatform and step > 0 and movimientosSobrantesWin > 0 and esfera then
 				local winPlat = workspace:FindFirstChild("WinPlatform")
 				if winPlat then
 					hrp.Anchored = true
@@ -4520,7 +4481,7 @@ local function procesarCola(hrp, humanoid, parts)
 						end
 
 						local resultado, esferaGanadora, rainbowGanador = ejecutarChoque(
-							hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, currentNombreDonante
+							hrp, esfera, step, movRestantes, cantidadRival, rainbowClone, Estado.currentNombreDonante
 						)
 
 						if esferaGanadora ~= esfera and esfera then destruirEsfera(esfera) esfera = nil end
@@ -4540,7 +4501,7 @@ local function procesarCola(hrp, humanoid, parts)
 							local tipoGanador = math.abs(cantidadRival) * -1
 							-- Actualizar nombre al ganador del choque
 							local nombreGanadorChoque = choqueNombreRival or ""
-							currentNombreDonante = nombreGanadorChoque
+							Estado.currentNombreDonante = nombreGanadorChoque
 							choqueNombreRival = ""
 							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, nombre = nombreGanadorChoque})
 						elseif resultado > 0 then
@@ -4610,7 +4571,7 @@ moverNiveles = function(cantidadOrTable: any)
 		cantidad = cantidadOrTable
 	end
 	cantidad = cantidad :: number
-	if isMoving then
+	if Estado.isMoving then
 		local newDirection = cantidad > 0 and 1 or -1
 		local oldDirection = currentDirection
 
@@ -4623,8 +4584,8 @@ moverNiveles = function(cantidadOrTable: any)
 				currentTween:Cancel()
 				currentTween = nil
 			end
-			if nivelLabel then
-				nivelLabel.Text = tostring(lastReachedIndex)
+			if Estado.nivelLabel then
+				Estado.nivelLabel.Text = tostring(Estado.lastReachedIndex)
 			end
 		else
 			if tablaCompleta then
@@ -4636,7 +4597,7 @@ moverNiveles = function(cantidadOrTable: any)
 		return
 	end
 
-	isMoving = true
+	Estado.isMoving = true
 	currentDirection = cantidad > 0 and 1 or -1
 	currentMovimientosRestantes = math.abs(cantidad)
 	if tablaCompleta then
@@ -4659,14 +4620,14 @@ moverNiveles = function(cantidadOrTable: any)
 	desactivarCamara()
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
+	Estado.isMoving = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
-	currentNombreDonante = ""
+	Estado.currentNombreDonante = ""
 	choqueNombreRival = ""
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -4698,7 +4659,7 @@ moverNiveles = function(cantidadOrTable: any)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 		elseif type(siguiente) == "number" then
 			task.spawn(function() moverNiveles(siguiente) end)
@@ -4732,7 +4693,7 @@ local function crearContador()
 	return label
 end
 
-nivelLabel = crearContador()
+Estado.nivelLabel = crearContador()
 
 -- CONTADOR DE WINS EN PANTALLA
 local function crearContadorWins()
@@ -4787,7 +4748,7 @@ local function crearContadorWins()
 	return label
 end
 
-winsLabel = crearContadorWins()
+Estado.winsLabel = crearContadorWins()
 
 -- CONTADOR DE CUENTA REGRESIVA
 local function crearConteoFinal()
@@ -4819,7 +4780,7 @@ local function crearConteoFinal()
 	return frame, label
 end
 
-conteoFrame, conteoLabel = crearConteoFinal()
+Estado.conteoFrame, Estado.conteoLabel = crearConteoFinal()
 local function crearKickCountdown()
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "KickCountdownGui"
@@ -4839,31 +4800,31 @@ local function crearKickCountdown()
 	label.Visible = false
 	label.Parent = screenGui
 
-	kickCountdownFrame = screenGui
-	kickCountdownLabel = label
+	Estado.kickCountdownFrame = screenGui
+	Estado.kickCountdownLabel = label
 end
 crearKickCountdown()
 local function iniciarKickCountdown()
-	if kickCountdownActivo then return end
-	kickCountdownActivo = true
-	kickCountdownValor = 30
-	if kickCountdownLabel then
-		kickCountdownLabel.Text = "30"
-		kickCountdownLabel.Visible = true
+	if Estado.kickCountdownActivo then return end
+	Estado.kickCountdownActivo = true
+	Estado.kickCountdownValor = 30
+	if Estado.kickCountdownLabel then
+		Estado.kickCountdownLabel.Text = "30"
+		Estado.kickCountdownLabel.Visible = true
 	end
 
 	task.spawn(function()
-		while kickCountdownActivo and kickCountdownValor > 0 do
-			if kickCountdownLabel then
-				kickCountdownLabel.Text = tostring(kickCountdownValor)
+		while Estado.kickCountdownActivo and Estado.kickCountdownValor > 0 do
+			if Estado.kickCountdownLabel then
+				Estado.kickCountdownLabel.Text = tostring(Estado.kickCountdownValor)
 			end
 			task.wait(1)
-			kickCountdownValor = kickCountdownValor - 1
+			Estado.kickCountdownValor = Estado.kickCountdownValor - 1
 		end
 
-		if kickCountdownActivo then
-			if kickCountdownLabel then
-				kickCountdownLabel.Text = "0"
+		if Estado.kickCountdownActivo then
+			if Estado.kickCountdownLabel then
+				Estado.kickCountdownLabel.Text = "0"
 			end
 			task.wait(0.5)
 			player:Kick("Se acabo el tiempo! Ganaste todas las wins!")
@@ -4872,17 +4833,17 @@ local function iniciarKickCountdown()
 end
 
 local function cancelarKickCountdown()
-	if not kickCountdownActivo then return end
-	kickCountdownActivo = false
-	kickCountdownValor = 30
-	if kickCountdownLabel then
-		kickCountdownLabel.Visible = false
-		kickCountdownLabel.Text = "30"
+	if not Estado.kickCountdownActivo then return end
+	Estado.kickCountdownActivo = false
+	Estado.kickCountdownValor = 30
+	if Estado.kickCountdownLabel then
+		Estado.kickCountdownLabel.Visible = false
+		Estado.kickCountdownLabel.Text = "30"
 	end
 end
 
 verificarKickCountdown = function()
-	if winsActuales >= winsMaximas then
+	if Estado.winsActuales >= Estado.winsMaximas then
 		iniciarKickCountdown()
 	else
 		cancelarKickCountdown()
@@ -4891,9 +4852,9 @@ end
 -- Descuenta wins inmediatamente al llegar la donacion (antes de animacion)
 -- Cancela kickCountdown si las wins bajaron del limite
 descontarWinsInmediato = function(cantidad)
-	winsActuales = winsActuales - cantidad
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	Estado.winsActuales = Estado.winsActuales - cantidad
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 	end
 	verificarKickCountdown()
 end
@@ -4985,21 +4946,21 @@ local function crearContadorWinMenos()
 	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 	label.TextScaled = true
 	label.Font = Enum.Font.GothamBold
-	label.Text = tostring(contadorWinMenos)
+	label.Text = tostring(Estado.contadorWinMenos)
 	label.Visible = false
 	label.Parent = billboard
 
-	contadorWinMenosLabel = label
+	Estado.contadorWinMenosLabel = label
 end
 crearContadorWinMenos()
 player.CharacterAdded:Connect(function()
 	task.wait(1.5)
-	nivelLabel = crearContador()
-	lastSafePlatform = nil
-	lastReachedIndex = 1
+	Estado.nivelLabel = crearContador()
+	Estado.lastSafePlatform = nil
+	Estado.lastReachedIndex = 1
 	actualizarCielo(1)
 	cancelarConteoFinal()
-	winCooldown = false
+	Estado.winCooldown = false
 	resetearColores()
 	crearContadorWinMenos()
 	crearTugOfWarGui()
@@ -5018,7 +4979,7 @@ RunService.Heartbeat:Connect(function()
 	local hrp = character:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
 
-	if not isMoving and not winCooldown and not enConteoFinal and not enWinPlatform then
+	if not Estado.isMoving and not Estado.winCooldown and not Estado.enConteoFinal and not Estado.enWinPlatform then
 		local rayParams = RaycastParams.new()
 		rayParams.FilterDescendantsInstances = {character}
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -5027,43 +4988,43 @@ RunService.Heartbeat:Connect(function()
 			local hitPart = rayResult.Instance
 
 			if hitPart.Name == "WinPlatform" then
-				if nivelLabel then
-					nivelLabel.Text = "500"
+				if Estado.nivelLabel then
+					Estado.nivelLabel.Text = "500"
 				end
 				colorearHasta(#getPlatforms())
 				iniciarConteoFinal()
 			else
 				local num = tonumber(hitPart.Name:match("%d+"))
 				if num then
-					lastReachedIndex = num
-					lastSafePlatform = hitPart
+					Estado.lastReachedIndex = num
+					Estado.lastSafePlatform = hitPart
 					actualizarCielo(num)
-					if nivelLabel then
-						nivelLabel.Text = tostring(num)
+					if Estado.nivelLabel then
+						Estado.nivelLabel.Text = tostring(num)
 					end
 					cancelarConteoFinal()
 
 					if num > highestColoredIndex then
 						colorearHasta(num)
 					end
-					if num ~= lastNotaPlayed then
+					if num ~= Estado.lastNotaPlayed then
 						tocarNota(num)
-						lastNotaPlayed = num
+						Estado.lastNotaPlayed = num
 					end
 				end
 			end
 		end
 	else
-		if nivelLabel then
-			nivelLabel.Text = tostring(lastReachedIndex)
+		if Estado.nivelLabel then
+			Estado.nivelLabel.Text = tostring(Estado.lastReachedIndex)
 		end
 	end
 
-	if not enWinPlatform and lastSafePlatform and hrp.Position.Y < lastSafePlatform.Position.Y - 15 then
-		hrp.CFrame = CFrame.new(lastSafePlatform.Position + Vector3.new(0, 4, 0))
+	if not Estado.enWinPlatform and Estado.lastSafePlatform and hrp.Position.Y < Estado.lastSafePlatform.Position.Y - 15 then
+		hrp.CFrame = CFrame.new(Estado.lastSafePlatform.Position + Vector3.new(0, 4, 0))
 		cancelarConteoFinal()
 	end
-	if enWinPlatform and not isMoving then
+	if Estado.enWinPlatform and not Estado.isMoving then
 		local winPlat = workspace:FindFirstChild("WinPlatform")
 		if winPlat and hrp.Position.Y < winPlat.Position.Y - 15 then
 			hrp.CFrame = CFrame.new(winPlat.Position + Vector3.new(0, 4, 0))
@@ -5120,8 +5081,8 @@ local function crearMenuPrincipal()
 		ocultarBtn.Parent = screenGui
 
 		ocultarBtn.MouseButton1Click:Connect(function()
-			ocultarNombreRuleta = not ocultarNombreRuleta
-			if ocultarNombreRuleta then
+			Estado.ocultarNombreRuleta = not Estado.ocultarNombreRuleta
+			if Estado.ocultarNombreRuleta then
 				ocultarBtn.Text = "Solo 'Gracias'"
 				ocultarBtn.BackgroundColor3 = Color3.fromRGB(150, 100, 0)
 			else
@@ -5144,18 +5105,18 @@ local function crearMenuPrincipal()
 		limpiarBtn.Parent = screenGui
 
 		limpiarBtn.MouseButton1Click:Connect(function()
-			colaEpica = {}
+			Estado.colaEpica = {}
 			moveQueue = {}
-			colaDonacion3 = {}
-			colaDonacion4 = {}
-			colaDonacion8 = {}
-			colaDonacion9 = {}
-			colaNombresWin = {}
-			colaNombresQuitar = {}
-			colaNombresCheemGod = {}
-			colaNombresCheemGod10 = {}
-			colaNombresCheemGod30 = {}
-			currentNombreDonante = ""
+			Estado.colaDonacion3 = {}
+			Estado.colaDonacion4 = {}
+			Estado.colaDonacion8 = {}
+			Estado.colaDonacion9 = {}
+			Estado.colaNombresWin = {}
+			Estado.colaNombresQuitar = {}
+			Estado.colaNombresCheemGod = {}
+			Estado.colaNombresCheemGod10 = {}
+			Estado.colaNombresCheemGod30 = {}
+			Estado.currentNombreDonante = ""
 			limpiarBtn.Text = "Limpiado!"
 			limpiarBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 0)
 			task.delay(1, function()
@@ -5960,7 +5921,7 @@ local function crearMenuPrincipal()
 	winsInput.TextColor3 = Color3.fromRGB(255, 255, 255)
 	winsInput.TextScaled = true
 	winsInput.Font = Enum.Font.GothamBold
-	winsInput.Text = tostring(winsActuales)
+	winsInput.Text = tostring(Estado.winsActuales)
 	winsInput.BorderSizePixel = 0
 	winsInput.ClearTextOnFocus = true
 	winsInput.Parent = subWins
@@ -6015,7 +5976,7 @@ local function crearMenuPrincipal()
 	maxInput.TextColor3 = Color3.fromRGB(255, 255, 255)
 	maxInput.TextScaled = true
 	maxInput.Font = Enum.Font.GothamBold
-	maxInput.Text = tostring(winsMaximas)
+	maxInput.Text = tostring(Estado.winsMaximas)
 	maxInput.BorderSizePixel = 0
 	maxInput.ClearTextOnFocus = true
 	maxInput.Parent = subWins
@@ -6077,7 +6038,7 @@ local function crearMenuPrincipal()
 		btn.BackgroundColor3 = Color3.fromRGB(90, 90, 90)
 		subMenuActivo = sub
 		if sub == subTP then
-			actualLabel.Text = "Actual: " .. tostring(lastReachedIndex)
+			actualLabel.Text = "Actual: " .. tostring(Estado.lastReachedIndex)
 		end
 	end
 
@@ -6166,10 +6127,10 @@ local function crearMenuPrincipal()
 		local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		if hrp and parts[num] then
 			hrp.CFrame = CFrame.new(parts[num].Position + Vector3.new(0, 4, 0))
-			lastReachedIndex = num
-			lastSafePlatform = parts[num]
-			if nivelLabel then
-				nivelLabel.Text = tostring(num)
+			Estado.lastReachedIndex = num
+			Estado.lastSafePlatform = parts[num]
+			if Estado.nivelLabel then
+				Estado.nivelLabel.Text = tostring(num)
 			end
 			colorearHasta(num)
 			if num < highestColoredIndex then
@@ -6193,16 +6154,16 @@ local function crearMenuPrincipal()
 	end)
 
 	fovMas.MouseButton1Click:Connect(function()
-		if fovDonacion < 120 then
-			fovDonacion = fovDonacion + 5
-			fovLabel.Text = "FOV: " .. tostring(fovDonacion)
+		if Estado.fovDonacion < 120 then
+			Estado.fovDonacion = Estado.fovDonacion + 5
+			fovLabel.Text = "FOV: " .. tostring(Estado.fovDonacion)
 		end
 	end)
 
 	fovMenos.MouseButton1Click:Connect(function()
-		if fovDonacion > 30 then
-			fovDonacion = fovDonacion - 5
-			fovLabel.Text = "FOV: " .. tostring(fovDonacion)
+		if Estado.fovDonacion > 30 then
+			Estado.fovDonacion = Estado.fovDonacion - 5
+			fovLabel.Text = "FOV: " .. tostring(Estado.fovDonacion)
 		end
 	end)
 
@@ -6217,7 +6178,7 @@ local function crearMenuPrincipal()
 	volDMas.MouseButton1Click:Connect(function()
 		if volumenDonacionLocal < 100 then
 			volumenDonacionLocal = volumenDonacionLocal + 10
-			volumenDonacion = volumenDonacionLocal
+			Estado.volumenDonacion = volumenDonacionLocal
 			volDValor.Text = volumenDonacionLocal .. "%"
 		end
 	end)
@@ -6225,7 +6186,7 @@ local function crearMenuPrincipal()
 	volDMenos.MouseButton1Click:Connect(function()
 		if volumenDonacionLocal > 0 then
 			volumenDonacionLocal = volumenDonacionLocal - 10
-			volumenDonacion = volumenDonacionLocal
+			Estado.volumenDonacion = volumenDonacionLocal
 			volDValor.Text = volumenDonacionLocal .. "%"
 		end
 	end)
@@ -6276,7 +6237,7 @@ local function crearMenuPrincipal()
 	-- LOGICA VELOCIDAD
 	local function aplicarVelocidad()
 		local humanoid = player.Character and player.Character:FindFirstChild("Humanoid")
-		if humanoid and not isMoving then
+		if humanoid and not Estado.isMoving then
 			humanoid.WalkSpeed = velocidades[velocidadNivel]
 			humanoid.JumpHeight = alturasSalto[velocidadNivel]
 		end
@@ -6315,38 +6276,38 @@ local function crearMenuPrincipal()
 
 	-- LOGICA WINS
 	local function actualizarWinsUI()
-		winsInput.Text = tostring(winsActuales)
-		maxInput.Text = tostring(winsMaximas)
-		if winsLabel then
-			winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+		winsInput.Text = tostring(Estado.winsActuales)
+		maxInput.Text = tostring(Estado.winsMaximas)
+		if Estado.winsLabel then
+			Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 			verificarKickCountdown()
 		end
 	end
 
 	crearHoldRepetido(winsMasBtn, function()
-		winsActuales = winsActuales + 1
+		Estado.winsActuales = Estado.winsActuales + 1
 		actualizarWinsUI()
 	end)
 
 	crearHoldRepetido(winsMenosBtn, function()
-		winsActuales = winsActuales - 1
+		Estado.winsActuales = Estado.winsActuales - 1
 		actualizarWinsUI()
 	end)
 
 	crearHoldRepetido(maxMasBtn, function()
-		winsMaximas = winsMaximas + 1
+		Estado.winsMaximas = Estado.winsMaximas + 1
 		actualizarWinsUI()
 	end)
 
 	crearHoldRepetido(maxMenosBtn, function()
-		winsMaximas = math.max(1, winsMaximas - 1)
+		Estado.winsMaximas = math.max(1, Estado.winsMaximas - 1)
 		actualizarWinsUI()
 	end)
 
 	winsOkBtn.MouseButton1Click:Connect(function()
 		local num = tonumber(winsInput.Text)
 		if num then
-			winsActuales = math.floor(num)
+			Estado.winsActuales = math.floor(num)
 			actualizarWinsUI()
 		end
 	end)
@@ -6354,13 +6315,13 @@ local function crearMenuPrincipal()
 	maxOkBtn.MouseButton1Click:Connect(function()
 		local num = tonumber(maxInput.Text)
 		if num then
-			winsMaximas = math.max(1, math.floor(num))
+			Estado.winsMaximas = math.max(1, math.floor(num))
 			actualizarWinsUI()
 		end
 	end)
 
 	resetWinsBtn.MouseButton1Click:Connect(function()
-		winsActuales = 0
+		Estado.winsActuales = 0
 		actualizarWinsUI()
 	end)
 
@@ -6371,7 +6332,7 @@ local function crearMenuPrincipal()
 
 	-- HEARTBEAT
 	RunService.Heartbeat:Connect(function()
-		if not isMoving then
+		if not Estado.isMoving then
 			local humanoid = player.Character and player.Character:FindFirstChild("Humanoid")
 			if humanoid and humanoid.WalkSpeed ~= 0 and humanoid.WalkSpeed ~= velocidades[velocidadNivel] then
 				humanoid.WalkSpeed = velocidades[velocidadNivel]
@@ -6379,7 +6340,7 @@ local function crearMenuPrincipal()
 			end
 		end
 
-		if autoSaltoActivo and not isMoving then
+		if autoSaltoActivo and not Estado.isMoving then
 			local character = player.Character
 			if not character then return end
 			local hrp = character:FindFirstChild("HumanoidRootPart")
@@ -6407,7 +6368,7 @@ local function crearMenuPrincipal()
 	task.spawn(function()
 		while true do
 			if subTP.Visible then
-				actualLabel.Text = "Actual: " .. tostring(lastReachedIndex)
+				actualLabel.Text = "Actual: " .. tostring(Estado.lastReachedIndex)
 			end
 			task.wait(1)
 		end
@@ -6605,7 +6566,7 @@ do
 	RunService.Heartbeat:Connect(function()
 		local parts = getPlatforms()
 		local total = #parts
-		local actual = math.clamp(lastReachedIndex, 1, total)
+		local actual = math.clamp(Estado.lastReachedIndex, 1, total)
 		local porcentaje = actual / total
 
 		local alturaClip = clipFrame.AbsoluteSize.Y
@@ -6645,8 +6606,8 @@ do
 end
 -- === DONACION CHEEMGOD (+wins variable: 4/10/30) ===
 donacionCheemGod = function(nombreDonante, cantidadWins)
-	if isMoving then return end
-	isMoving = true
+	if Estado.isMoving then return end
+	Estado.isMoving = true
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -6660,7 +6621,7 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 	hrp.Anchored = true
 	local sonidoCheemGod = Instance.new("Sound")
 	sonidoCheemGod.SoundId = "rbxassetid://136230833655740"
-	sonidoCheemGod.Volume = volumenDonacion / 100
+	sonidoCheemGod.Volume = Estado.volumenDonacion / 100
 	sonidoCheemGod.Parent = workspace
 	sonidoCheemGod:Play()
 
@@ -6911,9 +6872,9 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 	end
 
 	-- FASE 6: Sumar wins y subir al obby
-	winsActuales = winsActuales + cantidadWins
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	Estado.winsActuales = Estado.winsActuales + cantidadWins
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 		verificarKickCountdown()
 	end
 
@@ -6932,7 +6893,7 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 		table.insert(partsConWin, winPlatform)
 	end
 
-	local closestIndex = lastReachedIndex
+	local closestIndex = Estado.lastReachedIndex
 	local targetIndex = #partsConWin
 	local durationPerStep = 0.01
 	local i = closestIndex + 1
@@ -6971,13 +6932,13 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 			hrp.CFrame = targetCFrame
 
 			if platform.Name == "WinPlatform" then
-				lastReachedIndex = #partsConWin
-				if nivelLabel then nivelLabel.Text = "500" end
+				Estado.lastReachedIndex = #partsConWin
+				if Estado.nivelLabel then Estado.nivelLabel.Text = "500" end
 				colorearHasta(#parts)
 			else
-				lastSafePlatform = platform
-				lastReachedIndex = i
-				if nivelLabel then nivelLabel.Text = tostring(i) end
+				Estado.lastSafePlatform = platform
+				Estado.lastReachedIndex = i
+				if Estado.nivelLabel then Estado.nivelLabel.Text = tostring(i) end
 				colorearHasta(i)
 			end
 		end
@@ -7157,10 +7118,10 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
 	if spawnLocation then
-		lastSafePlatform = parts[1]
-		lastReachedIndex = 1
+		Estado.lastSafePlatform = parts[1]
+		Estado.lastReachedIndex = 1
 		actualizarCielo(1)
-		if nivelLabel then nivelLabel.Text = "1" end
+		if Estado.nivelLabel then Estado.nivelLabel.Text = "1" end
 		hrp.CFrame = CFrame.new(spawnLocation.Position + Vector3.new(0, 3, 0))
 	end
 
@@ -7174,13 +7135,13 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
+	Estado.isMoving = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -7212,7 +7173,7 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 		elseif type(siguiente) == "number" then
 			task.spawn(function() moverNiveles(siguiente) end)
@@ -7221,8 +7182,8 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 end
 -- === DONACION GATO CON BOTAS (-wins variable: 4/10/30) ===
 donacionGatoBotas = function(nombreDonante, cantidadWins)
-	if isMoving then return end
-	isMoving = true
+	if Estado.isMoving then return end
+	Estado.isMoving = true
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -7238,7 +7199,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	-- Sonido principal (silbido de Death)
 	local sonidoSilbido = Instance.new("Sound")
 	sonidoSilbido.SoundId = "rbxassetid://INGRESA_ID_AQUI"
-	sonidoSilbido.Volume = volumenDonacion / 100
+	sonidoSilbido.Volume = Estado.volumenDonacion / 100
 	sonidoSilbido.Parent = workspace
 	sonidoSilbido:Play()
 	-- FASE 1: Pantalla a negro PRIMERO, luego mover cámara y revelar lobo
@@ -7446,7 +7407,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	-- FASE 2: Posicionar lobo lejos, Boots cerca, cámara enfocando a ambos
 
 	-- Lobo: 15 plataformas adelante de Mai
-	local indiceLoboInicio = math.min(lastReachedIndex + 15, #parts)
+	local indiceLoboInicio = math.min(Estado.lastReachedIndex + 15, #parts)
 	local plataformaLoboInicio = parts[indiceLoboInicio]
 
 	local loboCaminando = nil
@@ -7503,7 +7464,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	end
 
 	-- Boots: 4 plataformas antes del lobo (es decir, 11 plataformas adelante de Mai)
-	local indiceBoots = math.min(lastReachedIndex + 11, #parts)
+	local indiceBoots = math.min(Estado.lastReachedIndex + 11, #parts)
 	local plataformaBoots = parts[indiceBoots]
 
 	local boots = rs:FindFirstChild("Boots")
@@ -7622,9 +7583,9 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	hrp.Anchored = true
 
 	-- Bajar wins inmediatamente
-	winsActuales = winsActuales - cantidadWins
-	if winsLabel then
-		winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas
+	Estado.winsActuales = Estado.winsActuales - cantidadWins
+	if Estado.winsLabel then
+		Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 		verificarKickCountdown()
 	end
 
@@ -7692,7 +7653,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 
 			-- Lobo se acerca MÁS RÁPIDO al fondo (genera tensión)
 			if loboCaminando and loboCaminando.Parent then
-				local indiceLoboObjetivo = math.min(lastReachedIndex + 8, #parts)  -- objetivo más cercano
+				local indiceLoboObjetivo = math.min(Estado.lastReachedIndex + 8, #parts)  -- objetivo más cercano
 				local platLoboObjetivo = parts[indiceLoboObjetivo]
 				if platLoboObjetivo then
 					local posLoboObjetivo = platLoboObjetivo.Position + Vector3.new(0, 5, 0)
@@ -7731,7 +7692,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	-- Mai vuela hacia atrás hasta el spawn (plataforma 1)
 	local indiceFinal = 1
 	local durationPerStep = 0.01  -- mismo valor que donacionWinEpica
-	local i = lastReachedIndex - 1
+	local i = Estado.lastReachedIndex - 1
 
 	while i >= indiceFinal do
 		local platform = parts[i]
@@ -7761,9 +7722,9 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 			end
 			hrp.CFrame = targetCFrame
 
-			lastSafePlatform = platform
-			lastReachedIndex = i
-			if nivelLabel then nivelLabel.Text = tostring(i) end
+			Estado.lastSafePlatform = platform
+			Estado.lastReachedIndex = i
+			if Estado.nivelLabel then Estado.nivelLabel.Text = tostring(i) end
 			descolorearDesde(i)
 		end
 		i = i - 1
@@ -7775,10 +7736,10 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	-- Teleportar a Mai al SpawnPoint exacto (igual que las otras donaciones negativas)
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
 	if spawnLocation then
-		lastSafePlatform = parts[1]
-		lastReachedIndex = 1
+		Estado.lastSafePlatform = parts[1]
+		Estado.lastReachedIndex = 1
 		actualizarCielo(1)
-		if nivelLabel then nivelLabel.Text = "1" end
+		if Estado.nivelLabel then Estado.nivelLabel.Text = "1" end
 		hrp.CFrame = CFrame.new(spawnLocation.Position + Vector3.new(0, 3, 0))
 	end
 
@@ -7818,14 +7779,14 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	hrp.Anchored = false
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
-	isMoving = false
+	Estado.isMoving = false
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
 	-- Procesar cola epica
-	if #colaEpica > 0 then
-		local siguiente = table.remove(colaEpica, 1)
+	if #Estado.colaEpica > 0 then
+		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
 			task.spawn(function() donacionWinEpica("") end)
 		elseif siguiente == "quitar" then
@@ -7869,7 +7830,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
-			currentNombreDonante = siguiente.nombre or ""
+			Estado.currentNombreDonante = siguiente.nombre or ""
 			task.spawn(function() moverNiveles(siguiente.cantidad) end)
 		elseif type(siguiente) == "number" then
 			task.spawn(function() moverNiveles(siguiente) end)
@@ -7907,11 +7868,11 @@ local function elegirPremio()
 end
 
 ejecutarRuleta = function(nombreRuleta)
-	if ruletaActiva then
+	if Estado.ruletaActiva then
 		table.insert(colaRuletasPendientes, nombreRuleta or "")
 		return
 	end
-	ruletaActiva = true
+	Estado.ruletaActiva = true
 
 	local premioFinal = elegirPremio()
 
@@ -7948,7 +7909,7 @@ ejecutarRuleta = function(nombreRuleta)
 	nombreLabel.Text = "Guao o Miau"
 	nombreLabel.Parent = fondo
 	-- Nombre del donante a la derecha (o solo "Gracias" si Mai oculto el nombre)
-	local mostrarGracias = ocultarNombreRuleta or (nombreRuleta and nombreRuleta ~= "")
+	local mostrarGracias = Estado.ocultarNombreRuleta or (nombreRuleta and nombreRuleta ~= "")
 	if mostrarGracias then
 		local graciasLabel = Instance.new("TextLabel")
 		graciasLabel.Size = UDim2.new(0, 200, 0, 25)
@@ -7959,7 +7920,7 @@ ejecutarRuleta = function(nombreRuleta)
 		graciasLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 		graciasLabel.TextScaled = true
 		graciasLabel.Font = Enum.Font.GothamBold
-		if ocultarNombreRuleta then
+		if Estado.ocultarNombreRuleta then
 			graciasLabel.Text = "Gracias"
 		else
 			graciasLabel.Text = "Gracias " .. nombreRuleta
@@ -8125,7 +8086,7 @@ ejecutarRuleta = function(nombreRuleta)
 	-- Esperar y cerrar
 	task.wait(2.5)
 	ruletaGui:Destroy()
-	ruletaActiva = false
+	Estado.ruletaActiva = false
 
 	-- Si hay ruletas pendientes, ejecutar la siguiente despues de procesar premio
 	local siguienteRuletaNombre = nil
@@ -8135,10 +8096,10 @@ ejecutarRuleta = function(nombreRuleta)
 
 	-- La mascota resultante de la ruleta NUNCA muestra el nombre del donante
 	-- (porque el donante no don\u00f3 esa mascota directamente, sino la ruleta)
-	if isMoving then
-		table.insert(colaEpica, {cantidad = premioFinal.cantidad, nombre = ""})
+	if Estado.isMoving then
+		table.insert(Estado.colaEpica, {cantidad = premioFinal.cantidad, nombre = ""})
 	else
-		currentNombreDonante = ""
+		Estado.currentNombreDonante = ""
 		task.spawn(function() moverNiveles(premioFinal.cantidad) end)
 	end
 
@@ -8237,34 +8198,34 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if not accion then return end
 
 	if accion == "pos3" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == -3 then
 				choqueActivo = true
 				choqueCantidadRival = 3
 			else
-				table.insert(colaEpica, 3)
+				table.insert(Estado.colaEpica, 3)
 			end
 		else
 			moverNiveles(3)
 		end
 	elseif accion == "pos30" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
 				choqueCantidadRival = 30
 			else
-				table.insert(colaEpica, 30)
+				table.insert(Estado.colaEpica, 30)
 			end
 		else
 			moverNiveles(30)
 		end
 	elseif accion == "pos80" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
 				choqueCantidadRival = 80
 			else
-				table.insert(colaEpica, 80)
+				table.insert(Estado.colaEpica, 80)
 			end
 		else
 			moverNiveles(80)
@@ -8276,51 +8237,51 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
 			table.insert(tugDogQueue, {donante = nombreDonante or "", cantidad = 300})
 			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
-		elseif isMoving then
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) then
 				choqueActivo = true
 				choqueCantidadRival = 300
 			else
-				table.insert(colaEpica, 300)
+				table.insert(Estado.colaEpica, 300)
 			end
 		else
 			moverNiveles(300)
 		end
 	elseif accion == "win" then
 		local nombre = ""
-		if #colaNombresWin > 0 then
-			nombre = table.remove(colaNombresWin, 1)
+		if #Estado.colaNombresWin > 0 then
+			nombre = table.remove(Estado.colaNombresWin, 1)
 		end
-		if isMoving then table.insert(colaEpica, {tipo = "win", nombre = nombre}) else donacionWinEpica(nombre) end
+		if Estado.isMoving then table.insert(Estado.colaEpica, {tipo = "win", nombre = nombre}) else donacionWinEpica(nombre) end
 	elseif accion == "neg3" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == 3 then
 				choqueActivo = true
 				choqueCantidadRival = -3
 			else
-				table.insert(colaEpica, -3)
+				table.insert(Estado.colaEpica, -3)
 			end
 		else
 			moverNiveles(-3)
 		end
 	elseif accion == "neg30" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
 				choqueCantidadRival = -30
 			else
-				table.insert(colaEpica, -30)
+				table.insert(Estado.colaEpica, -30)
 			end
 		else
 			moverNiveles(-30)
 		end
 	elseif accion == "neg80" then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
 				choqueCantidadRival = -80
 			else
-				table.insert(colaEpica, -80)
+				table.insert(Estado.colaEpica, -80)
 			end
 		else
 			moverNiveles(-80)
@@ -8332,67 +8293,67 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
 			table.insert(tugCatQueue, {donante = nombreDonante or "", cantidad = 300})
 			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
-		elseif isMoving then
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) then
 				choqueActivo = true
 				choqueCantidadRival = -300
 			else
-				table.insert(colaEpica, -300)
+				table.insert(Estado.colaEpica, -300)
 			end
 		else
 			moverNiveles(-300)
 		end
 	elseif accion == "quitar" then
 		local nombre = ""
-		if #colaNombresQuitar > 0 then
-			nombre = table.remove(colaNombresQuitar, 1)
+		if #Estado.colaNombresQuitar > 0 then
+			nombre = table.remove(Estado.colaNombresQuitar, 1)
 		end
 		descontarWinsInmediato(1)
-		if isMoving then 
-			table.insert(colaEpica, {tipo = "quitar", nombre = nombre}) 
+		if Estado.isMoving then 
+			table.insert(Estado.colaEpica, {tipo = "quitar", nombre = nombre}) 
 		else 
 			donacionQuitarWin(nombre, 1) 
 		end
 	elseif accion == "dio" then
-		if isMoving then table.insert(colaEpica, "dio") else donacionDioEpica() end
+		if Estado.isMoving then table.insert(Estado.colaEpica, "dio") else donacionDioEpica() end
 	elseif accion == "wpos4" then
-		winsActuales = winsActuales + 4
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales + 4
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "wpos10" then
-		winsActuales = winsActuales + 10
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales + 10
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "wpos30" then
-		winsActuales = winsActuales + 30
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales + 30
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "wneg4" then
-		winsActuales = winsActuales - 4
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales - 4
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "wneg10" then
-		winsActuales = winsActuales - 10
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales - 10
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "wneg30" then
-		winsActuales = winsActuales - 30
-		if winsLabel then winsLabel.Text = "Wins: " .. winsActuales .. " / " .. winsMaximas end
+		Estado.winsActuales = Estado.winsActuales - 30
+		if Estado.winsLabel then Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas end
 		verificarKickCountdown()
 	elseif accion == "cheemgod" then
 		local nombre = ""
-		if #colaNombresCheemGod > 0 then
-			nombre = table.remove(colaNombresCheemGod, 1)
+		if #Estado.colaNombresCheemGod > 0 then
+			nombre = table.remove(Estado.colaNombresCheemGod, 1)
 		end
-		if isMoving then
-			table.insert(colaEpica, "cheemgod")
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, "cheemgod")
 		else
 			task.spawn(function() donacionCheemGod(nombre, 4) end)
 		end
 	elseif accion == "gatobotas" then
 		descontarWinsInmediato(4)
-		if isMoving then
-			table.insert(colaEpica, "gatobotas")
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, "gatobotas")
 		else
 			task.spawn(function() donacionGatoBotas("", 4) end)
 		end	
@@ -8403,8 +8364,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		if hrp and parts[498] then
 			hrp.CFrame = CFrame.new(parts[498].Position + Vector3.new(0, 4, 0))
-			lastReachedIndex = 498
-			if nivelLabel then nivelLabel.Text = "498" end
+			Estado.lastReachedIndex = 498
+			if Estado.nivelLabel then Estado.nivelLabel.Text = "498" end
 		end
 	end
 end)
@@ -8418,256 +8379,256 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		_G.agregarColaVisual(teclaNum, nombre)
 	end
 	-- Si Mai está en conteo final O en cooldown post-win, encolar para procesar después del teleport
-	if enConteoFinal or winCooldown then
+	if Estado.enConteoFinal or Estado.winCooldown then
 		if teclaNum == 3 then
-			table.insert(colaPostWin, {cantidad = 80, nombre = nombre, tipo = 80, saltarAnimacion = true})
+			table.insert(Estado.colaPostWin, {cantidad = 80, nombre = nombre, tipo = 80, saltarAnimacion = true})
 		elseif teclaNum == 4 then
-			table.insert(colaPostWin, {cantidad = 300, nombre = nombre, tipo = 301, saltarAnimacion = true})
+			table.insert(Estado.colaPostWin, {cantidad = 300, nombre = nombre, tipo = 301, saltarAnimacion = true})
 		elseif teclaNum == 8 then
-			table.insert(colaPostWin, {cantidad = -80, nombre = nombre, tipo = -80, saltarAnimacion = true})
+			table.insert(Estado.colaPostWin, {cantidad = -80, nombre = nombre, tipo = -80, saltarAnimacion = true})
 		elseif teclaNum == 9 then
-			table.insert(colaPostWin, {cantidad = -300, nombre = nombre, tipo = -301, saltarAnimacion = true})
+			table.insert(Estado.colaPostWin, {cantidad = -300, nombre = nombre, tipo = -301, saltarAnimacion = true})
 		elseif teclaNum == 1 then
-			table.insert(colaPostWin, {cantidad = 3, nombre = nombre})
+			table.insert(Estado.colaPostWin, {cantidad = 3, nombre = nombre})
 		elseif teclaNum == 2 then
-			table.insert(colaPostWin, {cantidad = 30, nombre = nombre})
+			table.insert(Estado.colaPostWin, {cantidad = 30, nombre = nombre})
 		elseif teclaNum == 6 then
-			table.insert(colaPostWin, {cantidad = -3, nombre = nombre})
+			table.insert(Estado.colaPostWin, {cantidad = -3, nombre = nombre})
 		elseif teclaNum == 7 then
-			table.insert(colaPostWin, {cantidad = -30, nombre = nombre})
+			table.insert(Estado.colaPostWin, {cantidad = -30, nombre = nombre})
 		elseif teclaNum == 5 then
-			table.insert(colaPostWin, {tipo = "win", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "win", nombre = nombre})
 		elseif teclaNum == 0 then
 			descontarWinsInmediato(1)
-			table.insert(colaPostWin, {tipo = "quitar", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar", nombre = nombre})
 		elseif teclaNum == 10 then
-			table.insert(colaPostWin, {tipo = "ruleta", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "ruleta", nombre = nombre})
 		elseif teclaNum == 11 then
-			table.insert(colaPostWin, {tipo = "cheemgod", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "cheemgod", nombre = nombre})
 		elseif teclaNum == 12 then
-			table.insert(colaPostWin, {tipo = "cheemgod10", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "cheemgod10", nombre = nombre})
 		elseif teclaNum == 13 then
-			table.insert(colaPostWin, {tipo = "cheemgod30", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "cheemgod30", nombre = nombre})
 		elseif teclaNum == 14 then
 			descontarWinsInmediato(4)
-			table.insert(colaPostWin, {tipo = "quitar4", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar4", nombre = nombre})
 		elseif teclaNum == 15 then
 			descontarWinsInmediato(10)
-			table.insert(colaPostWin, {tipo = "quitar10", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar10", nombre = nombre})
 		elseif teclaNum == 16 then
 			descontarWinsInmediato(30)
-			table.insert(colaPostWin, {tipo = "quitar30", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar30", nombre = nombre})
 		elseif teclaNum == 17 then
 			descontarWinsInmediato(4)
-			table.insert(colaPostWin, {tipo = "quitar4", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar4", nombre = nombre})
 		elseif teclaNum == 18 then
 			descontarWinsInmediato(10)
-			table.insert(colaPostWin, {tipo = "quitar10", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar10", nombre = nombre})
 		elseif teclaNum == 19 then
 			descontarWinsInmediato(30)
-			table.insert(colaPostWin, {tipo = "quitar30", nombre = nombre})
+			table.insert(Estado.colaPostWin, {tipo = "quitar30", nombre = nombre})
 		end
 		return
 	end
 
 	if teclaNum == 3 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
 				choqueCantidadRival = 80
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = 80, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = 80, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(80)
 		end
 
 	elseif teclaNum == 4 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -300 then
 				choqueActivo = true
 				choqueCantidadRival = 300
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = 300, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = 300, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(300)
 		end
 
 	elseif teclaNum == 8 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
 				choqueCantidadRival = -80
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = -80, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = -80, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(-80)
 		end
 
 	elseif teclaNum == 9 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 300 then
 				choqueActivo = true
 				choqueCantidadRival = -300
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = -300, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = -300, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(-300)
 		end
 
 	elseif teclaNum == 10 then
-		if ruletaActiva or isMoving then
-			table.insert(colaEpica, {tipo = "ruleta", nombre = nombre})
+		if Estado.ruletaActiva or Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "ruleta", nombre = nombre})
 		else
 			task.spawn(function() ejecutarRuleta(nombre) end)
 		end
 
 	elseif teclaNum == 5 then
-		if isMoving then
-			table.insert(colaEpica, {tipo = "win", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "win", nombre = nombre})
 		else
 			donacionWinEpica(nombre)
 		end
 
 	elseif teclaNum == 0 then
 		descontarWinsInmediato(1)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar", nombre = nombre})
 		else
 			donacionQuitarWin(nombre, 1)
 		end
 
 	elseif teclaNum == 11 then
-		if isMoving then
-			table.insert(colaEpica, {tipo = "cheemgod", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "cheemgod", nombre = nombre})
 		else
 			task.spawn(function() donacionCheemGod(nombre, 4) end)
 		end
 
 	elseif teclaNum == 12 then
-		if isMoving then
-			table.insert(colaEpica, {tipo = "cheemgod10", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "cheemgod10", nombre = nombre})
 		else
 			task.spawn(function() donacionCheemGod(nombre, 10) end)
 		end
 
 	elseif teclaNum == 13 then
-		if isMoving then
-			table.insert(colaEpica, {tipo = "cheemgod30", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "cheemgod30", nombre = nombre})
 		else
 			task.spawn(function() donacionCheemGod(nombre, 30) end)
 		end
 
 	elseif teclaNum == 14 then
 		descontarWinsInmediato(4)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar4", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar4", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 4) end)
 		end
 
 	elseif teclaNum == 15 then
 		descontarWinsInmediato(10)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar10", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar10", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 10) end)
 		end
 
 	elseif teclaNum == 16 then
 		descontarWinsInmediato(30)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar30", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar30", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 30) end)
 		end
 	elseif teclaNum == 17 then
 		descontarWinsInmediato(4)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar4", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar4", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 4) end)
 		end
 
 	elseif teclaNum == 18 then
 		descontarWinsInmediato(10)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar10", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar10", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 10) end)
 		end
 
 	elseif teclaNum == 19 then
 		descontarWinsInmediato(30)
-		if isMoving then
-			table.insert(colaEpica, {tipo = "quitar30", nombre = nombre})
+		if Estado.isMoving then
+			table.insert(Estado.colaEpica, {tipo = "quitar30", nombre = nombre})
 		else
 			task.spawn(function() donacionQuitarWin(nombre, 30) end)
 		end
 	elseif teclaNum == 1 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == -3 then
 				choqueActivo = true
 				choqueCantidadRival = 3
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = 3, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = 3, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(3)
 		end
 
 	elseif teclaNum == 2 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
 				choqueCantidadRival = 30
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = 30, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = 30, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(30)
 		end
 
 	elseif teclaNum == 6 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == 3 then
 				choqueActivo = true
 				choqueCantidadRival = -3
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = -3, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = -3, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(-3)
 		end
 
 	elseif teclaNum == 7 then
-		if isMoving then
+		if Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
 				choqueCantidadRival = -30
 				choqueNombreRival = nombre
 			else
-				table.insert(colaEpica, {cantidad = -30, nombre = nombre})
+				table.insert(Estado.colaEpica, {cantidad = -30, nombre = nombre})
 			end
 		else
-			currentNombreDonante = nombre
+			Estado.currentNombreDonante = nombre
 			moverNiveles(-30)
 		end
 	end
@@ -8913,7 +8874,7 @@ do
 		return false
 	end
 
-	local lastReachedAnterior = lastReachedIndex
+	local lastReachedAnterior = Estado.lastReachedIndex
 	local isMovingAnterior = false
 	local timestampInicioMovimiento = 0
 
@@ -8921,7 +8882,7 @@ do
 		while true do
 			task.wait(0.1)
 
-			if not isMovingAnterior and isMoving then
+			if not isMovingAnterior and Estado.isMoving then
 				timestampInicioMovimiento = tick()
 				for _, item in ipairs(donacionesCola) do
 					if item.estado == "esperando" then
@@ -8932,7 +8893,7 @@ do
 				end
 			end
 
-			if isMoving and lastReachedIndex ~= lastReachedAnterior then
+			if Estado.isMoving and Estado.lastReachedIndex ~= lastReachedAnterior then
 				if (tick() - timestampInicioMovimiento) > 0.5 then
 					marcarSiguienteComoMostrada()
 					timestampInicioMovimiento = tick()
@@ -8946,7 +8907,7 @@ do
 				end
 			end
 
-			if isMovingAnterior and not isMoving then
+			if isMovingAnterior and not Estado.isMoving then
 				marcarSiguienteComoMostrada()
 				task.wait(0.3)
 				for _, item in ipairs(donacionesCola) do
@@ -8958,8 +8919,8 @@ do
 				end
 			end
 
-			lastReachedAnterior = lastReachedIndex
-			isMovingAnterior = isMoving
+			lastReachedAnterior = Estado.lastReachedIndex
+			isMovingAnterior = Estado.isMoving
 		end
 	end)
 
