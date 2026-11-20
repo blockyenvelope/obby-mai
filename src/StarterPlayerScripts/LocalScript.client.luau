@@ -1,3 +1,4 @@
+print("[CHECK] 1 - arranca el LocalScript")
 -- Servicios
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -57,6 +58,7 @@ local keybinds = {
 }
 
 local function getNombreTecla(keyCode)
+	if not keyCode then return "sin asignar" end
 	local nombre = keyCode.Name
 	if nombre == "One" then return "1"
 	elseif nombre == "Two" then return "2"
@@ -4447,6 +4449,26 @@ local function procesarCola(hrp, humanoid, parts)
 
 				local movRestantes = movimientosSobrantesWin
 				while movRestantes > 0 do
+					-- El conteo final corre en otro hilo. Cuando termina, suma la win,
+					-- apaga enWinPlatform y teletransporta a la plataforma 1.
+					-- Si seguimos quemando movimientos aca, Mai queda anclada en plat 1
+					-- viendo como se consumen sin moverse. Los devolvemos a la cola para
+					-- que la muevan de verdad desde su posicion nueva.
+					if not Estado.enWinPlatform then
+						if anclada then
+							hrp.Anchored = false
+							anclada = false
+						end
+						table.insert(moveQueue, 1, {
+							cantidad = movRestantes,
+							tipo = currentCantidadOriginal,
+							saltarAnimacion = true,
+							nombre = Estado.currentNombreDonante,
+						})
+						currentMovimientosRestantes = 0
+						break
+					end
+
 					movRestantes = movRestantes - 1
 					currentMovimientosRestantes = movRestantes
 
@@ -8111,7 +8133,7 @@ end
 -- DETECCION DE TECLAS
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
-		if esperandoTecla and input.KeyCode ~= Enum.KeyCode.Unknown then
+		if esperandoTecla and input.UserInputType == Enum.UserInputType.Keyboard then
 			local nuevaTecla = input.KeyCode
 			local conflicto = nil
 			for _, otroKb in ipairs(keybinds) do
@@ -8127,7 +8149,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				esperandoTecla.teclaConflicto = nuevaTecla
 				esperandoTecla.kbConflicto = conflicto
 			elseif conflicto and esperandoTecla.confirmarConflicto and input.KeyCode == esperandoTecla.teclaConflicto then
-				esperandoTecla.kbConflicto.tecla = Enum.KeyCode.Unknown
+				esperandoTecla.kbConflicto.tecla = nil
 				esperandoTecla.kb.tecla = nuevaTecla
 				esperandoTecla.boton.Text = getNombreTecla(nuevaTecla)
 				esperandoTecla.boton.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
@@ -8147,7 +8169,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 
-	if esperandoTecla and input.KeyCode ~= Enum.KeyCode.Unknown then
+	if esperandoTecla and input.UserInputType == Enum.UserInputType.Keyboard then
 		local nuevaTecla = input.KeyCode
 		local conflicto = nil
 		for _, otroKb in ipairs(keybinds) do
@@ -8163,7 +8185,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			esperandoTecla.teclaConflicto = nuevaTecla
 			esperandoTecla.kbConflicto = conflicto
 		elseif conflicto and esperandoTecla.confirmarConflicto and input.KeyCode == esperandoTecla.teclaConflicto then
-			esperandoTecla.kbConflicto.tecla = Enum.KeyCode.Unknown
+			esperandoTecla.kbConflicto.tecla = nil
 			esperandoTecla.kb.tecla = nuevaTecla
 			esperandoTecla.boton.Text = getNombreTecla(nuevaTecla)
 			esperandoTecla.boton.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
@@ -9045,3 +9067,4 @@ do
 		end
 	end)
 end
+print("[CHECK] 2 - LocalScript cargado hasta el final")
