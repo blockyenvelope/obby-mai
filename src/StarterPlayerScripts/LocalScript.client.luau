@@ -10,7 +10,11 @@ local camera = workspace.CurrentCamera
 local folder = workspace:WaitForChild("Platforms")
 
 -- Estado compartido del cliente (ver Estado.luau)
-local Estado = require(script.Parent.Estado)
+-- WaitForChild y no indexado directo: StarterPlayerScripts se replica al
+-- cliente pieza por pieza y sin orden garantizado, asi que el LocalScript
+-- puede empezar a correr antes de que sus modulos hermanos hayan llegado.
+local Estado = require(script.Parent:WaitForChild("Estado"))
+local Camara = require(script.Parent:WaitForChild("Camara"))
 
 
 -- Las variables de estado viven ahora en el modulo Estado
@@ -237,12 +241,11 @@ local function tocarNota(index)
 	sonidoBase:Play()
 end
 
--- Activar camara cinematica
-local cameraConnection = nil
+-- Activar camara cinematica.
+-- Antes esto creaba una conexion nueva sin apagar la anterior: 13 llamadas,
+-- 13 fugas posibles. Ahora el modulo garantiza una sola conexion viva.
 local function activarCamara(hrp)
-	camera.CameraType = Enum.CameraType.Scriptable
-	camera.FieldOfView = Estado.fovDonacion
-	cameraConnection = RunService.RenderStepped:Connect(function()
+	Camara.usar("cinematica", function(cam)
 		if hrp then
 			local rightVector = hrp.CFrame.RightVector
 			local upVector = Vector3.new(0, 1, 0)
@@ -250,19 +253,14 @@ local function activarCamara(hrp)
 				+ (rightVector * 15)
 				+ (upVector * 10)
 				+ (hrp.CFrame.LookVector * -10)
-			camera.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
+			cam.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
 		end
-	end)
+	end, Estado.fovDonacion)
 end
 
 -- Restaurar camara normal
 local function desactivarCamara()
-	if cameraConnection then
-		cameraConnection:Disconnect()
-		cameraConnection = nil
-	end
-	camera.CameraType = Enum.CameraType.Custom
-	camera.FieldOfView = 70
+	Camara.normal()
 end
 
 -- Cola de movimientos
@@ -1141,10 +1139,7 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	local camaraRight = hrp.CFrame.RightVector
 	local camaraLook = hrp.CFrame.LookVector
 
-	if cameraConnection then
-		cameraConnection:Disconnect()
-		cameraConnection = nil
-	end
+	Camara.cortar()
 	local camaraFijaCFrame = camera.CFrame
 
 	local gnarpy = rs:FindFirstChild("Gnarpy")
@@ -1213,10 +1208,7 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 		end
 	end
 
-	if cameraConnection then
-		cameraConnection:Disconnect()
-		cameraConnection = nil
-	end
+	Camara.cortar()
 
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
 	if clonGnarpy and spawnLocation then
@@ -2618,12 +2610,17 @@ local function procesarCola(hrp, humanoid, parts)
 		if targetSinClamp < 1 then
 			movimientosSobrantes = 1 - targetSinClamp
 		end
+		print(string.format("[ESC] item cantidad=%s desde=%s sinClamp=%s sobranNeg=%s",
+			tostring(cantidad), tostring(closestIndex), tostring(targetSinClamp), tostring(movimientosSobrantes)))
+
 		local movimientosSobrantesWin = 0
 		if targetSinClamp > #partsConWin then
 			movimientosSobrantesWin = targetSinClamp - #partsConWin
 		end
 
 		-- ESCUDO: si Mai esta en plataforma 1 y donacion es negativa, consumir escudo
+		print(string.format("[ESC] test INICIO: closest=%s cantidad=%s -> %s",
+			tostring(closestIndex), tostring(cantidad), tostring(closestIndex <= 1 and cantidad < 0)))
 		if closestIndex <= 1 and cantidad < 0 then
 			Estado.enEscudo = true
 			if Estado.contadorWinMenosLabel then
@@ -2896,17 +2893,12 @@ local function procesarCola(hrp, humanoid, parts)
 			end
 
 			-- Camara frontal mostrando spawn y contador
-			if cameraConnection then
-				cameraConnection:Disconnect()
-				cameraConnection = nil
-			end
-			camera.CameraType = Enum.CameraType.Scriptable
-			local escudoCamConnection = RunService.RenderStepped:Connect(function()
+			Camara.usar("escudo", function(cam)
 				if hrp then
 					local rightVector = hrp.CFrame.RightVector
 					local lookVector = hrp.CFrame.LookVector
 					local camPos = hrp.Position + (rightVector * 15) + Vector3.new(0, 10, 0) + (lookVector * 10)
-					camera.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
+					cam.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
 				end
 			end)
 
@@ -2972,7 +2964,7 @@ local function procesarCola(hrp, humanoid, parts)
 					if sonidoDonacion then sonidoDonacion:Destroy() end
 
 					-- Limpiar estado del escudo
-					escudoCamConnection:Disconnect()
+					Camara.soltar("escudo")
 					if Estado.contadorWinMenosLabel then Estado.contadorWinMenosLabel.Visible = false end
 					if anclada then hrp.Anchored = false end
 					Estado.enEscudo = false
@@ -3021,7 +3013,7 @@ local function procesarCola(hrp, humanoid, parts)
 			end
 
 			if not choqueActivo then
-				escudoCamConnection:Disconnect()
+				Camara.soltar("escudo")
 				if esfera then destruirEsfera(esfera) end
 				if Estado.contadorWinMenosLabel then
 					Estado.contadorWinMenosLabel.Visible = false
@@ -3236,6 +3228,7 @@ local function procesarCola(hrp, humanoid, parts)
 					Estado.currentNombreDonante = nombreGanadorChoque
 					choqueNombreRival = ""
 					table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
+					print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
 
 				elseif resultado > 0 then
 					-- Gano el positivo, sigue en WinPlatform (movimientos ya consumidos)
@@ -4131,7 +4124,21 @@ local function procesarCola(hrp, humanoid, parts)
 							currentCantidadOriginal = nuevoStep * 301
 						end
 						closestIndex = Estado.lastReachedIndex
-						targetIndex = closestIndex + (nuevoStep * nuevaCantidad)
+						-- El choque invirtio la direccion, asi que hay que rehacer las dos
+						-- cuentas que se hacen al inicio de la iteracion:
+						--   1. cuantos movimientos se pasan por debajo de la plataforma 1
+						--      (sin esto la rama del escudo nunca se activa), y
+						--   2. el destino acotado al rango real de plataformas (sin esto el
+						--      bucle sigue girando por indices que no existen, con Mai ya
+						--      parada en el spawn, antes de llegar al escudo).
+						local destinoSinAcotar = closestIndex + (nuevoStep * nuevaCantidad)
+						movimientosSobrantes = 0
+						if destinoSinAcotar < 1 then
+							movimientosSobrantes = 1 - destinoSinAcotar
+						end
+						targetIndex = math.clamp(destinoSinAcotar, 1, #partsConWin)
+						print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s",
+							tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes)))
 						durationPerStep = calcularDuracion(nuevaCantidad)
 						i = closestIndex + nuevoStep
 
@@ -4309,23 +4316,21 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 			end
 			-- Si Mai llego a plataforma 1 y quedan movimientos negativos, pasarlos al escudo
+			print(string.format("[ESC] test LLEGADA: lastReached=%s step=%s sobranNeg=%s -> %s",
+				tostring(Estado.lastReachedIndex), tostring(step), tostring(movimientosSobrantes),
+				tostring(Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0)))
 			if Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0 then
 				Estado.enEscudo = true
 				if Estado.contadorWinMenosLabel then
 					Estado.contadorWinMenosLabel.Visible = true
 				end
 
-				if cameraConnection then
-					cameraConnection:Disconnect()
-					cameraConnection = nil
-				end
-				camera.CameraType = Enum.CameraType.Scriptable
-				local escudoCamConnection2 = RunService.RenderStepped:Connect(function()
+				Camara.usar("escudo-llegada", function(cam)
 					if hrp then
 						local rightVector = hrp.CFrame.RightVector
 						local lookVector = hrp.CFrame.LookVector
 						local camPos = hrp.Position + (rightVector * 15) + Vector3.new(0, 10, 0) + (lookVector * 10)
-						camera.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
+						cam.CFrame = CFrame.new(camPos, hrp.Position + Vector3.new(0, 2, 0))
 					end
 				end)
 
@@ -4378,7 +4383,7 @@ local function procesarCola(hrp, humanoid, parts)
 						if kameClone then kameClone:Destroy() kameClone = nil end
 						if sonidoDonacion then sonidoDonacion:Destroy() sonidoDonacion = nil end
 
-						escudoCamConnection2:Disconnect()
+						Camara.soltar("escudo-llegada")
 						if Estado.contadorWinMenosLabel then Estado.contadorWinMenosLabel.Visible = false end
 						if anclada then hrp.Anchored = false end
 						Estado.enEscudo = false
@@ -4402,6 +4407,7 @@ local function procesarCola(hrp, humanoid, parts)
 							Estado.currentNombreDonante = nombreGanadorChoque
 							choqueNombreRival = ""
 							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
+							print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
 							activarCamara(hrp)
 						end
 						currentMovimientosRestantes = 0
@@ -4432,7 +4438,7 @@ local function procesarCola(hrp, humanoid, parts)
 					if Estado.contadorWinMenosLabel then
 						Estado.contadorWinMenosLabel.Visible = false
 					end
-					escudoCamConnection2:Disconnect()
+					Camara.soltar("escudo-llegada")
 					Estado.enEscudo = false
 					currentMovimientosRestantes = 0
 				end
@@ -7046,10 +7052,7 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 
 	-- Cámara se mueve lentamente hasta quedar frente a CheemGod
 	if cheemGodFinal then
-		if cameraConnection then
-			cameraConnection:Disconnect()
-			cameraConnection = nil
-		end
+		Camara.cortar()
 		camera.CameraType = Enum.CameraType.Scriptable
 
 		local camInicio = camera.CFrame
