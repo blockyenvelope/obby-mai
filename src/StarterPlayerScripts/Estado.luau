@@ -23,6 +23,9 @@ Estado.isMoving = false
 Estado.lastSafePlatform = nil
 Estado.lastReachedIndex = 1
 Estado.siguienteTipoForzado = nil
+-- Mascota de empuje que esta viva ahora. La usa el vigilante que rota el
+-- nombre del donante cuando varias donaciones del mismo tipo se acumulan.
+Estado.esferaActual = nil
 
 -- ===================== Wins =====================
 

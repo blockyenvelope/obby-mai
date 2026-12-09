@@ -305,6 +305,113 @@ local function movimientosPorPasoEscudo(total, duracionPaso, pendientes)
 	return math.max(1, math.ceil(total / pasosQueCaben))
 end
 
+-- ===================== Donaciones que se suman en vuelo =====================
+-- Antes, una donacion que llegaba mientras Mai ya se movia esperaba su turno
+-- en colaEpica: cuando le tocaba arrancaba de cero, destruia la mascota y
+-- creaba otra. Ahora, si es del mismo tipo y la misma direccion, suma sus
+-- movimientos al movimiento en curso y la mascota se queda donde esta.
+--
+-- sumaEnVuelo son los movimientos que todavia no se absorbieron.
+-- tramosEnVuelo recuerda de quien es cada tanda, en orden de llegada, para
+-- rotar el nombre sobre la mascota igual que ya hace el tug of war.
+-- Diagnostico temporal de la acumulacion en vuelo. Poner en false para callarlo.
+local DIAG_VUELO = true
+local sumaEnVuelo = 0
+local tramosEnVuelo = {}
+-- Movimientos que faltan en total, caminata mas sobrantes. currentMovimientos-
+-- Restantes no sirve para rotar el nombre porque durante la caminata solo
+-- cuenta lo que falta de caminata, no lo que despues se come el escudo.
+local restantesEnVuelo = 0
+
+-- Arranca los tramos de un movimiento nuevo. Mientras la lista este vacia no
+-- se acumula nada, asi que no hay carrera con el arranque del movimiento.
+local function iniciarTramos(cantidadAbs, nombre)
+	tramosEnVuelo = {{cantidad = cantidadAbs, nombre = nombre or ""}}
+	sumaEnVuelo = 0
+	restantesEnVuelo = cantidadAbs
+	if DIAG_VUELO then
+		print(string.format("[VUELO] INICIO movimiento cantidad=%s nombre=%q",
+			tostring(cantidadAbs), tostring(nombre)))
+	end
+end
+
+-- Al acumular hay que subir el total, o el nombre se quedaria atrasado hasta
+-- que el bucle vuelva a recalcularlo.
+local function sumarRestantes(cantidadAbs)
+	restantesEnVuelo = restantesEnVuelo + cantidadAbs
+end
+
+local function acumularEnVuelo(cantidadAbs, nombre)
+	sumaEnVuelo = sumaEnVuelo + cantidadAbs
+	table.insert(tramosEnVuelo, {cantidad = cantidadAbs, nombre = nombre or ""})
+	sumarRestantes(cantidadAbs)
+	if DIAG_VUELO then
+		print(string.format("[VUELO] ACUMULA +%s de %q -> tramos=%d suma=%d restantes=%d",
+			tostring(cantidadAbs), tostring(nombre), #tramosEnVuelo, sumaEnVuelo, restantesEnVuelo))
+	end
+end
+
+-- A quien le toca el credito segun los movimientos que faltan. Los tramos se
+-- consumen en orden de llegada, asi que se cuenta desde el final hacia atras.
+local function nombreDelTramoActual(restantes)
+	local acumulado = 0
+	for idx = #tramosEnVuelo, 1, -1 do
+		acumulado = acumulado + tramosEnVuelo[idx].cantidad
+		if restantes <= acumulado then
+			return tramosEnVuelo[idx].nombre
+		end
+	end
+	return tramosEnVuelo[1] and tramosEnVuelo[1].nombre or ""
+end
+
+-- Escribe el nombre sobre la mascota. Si todavia no tiene cartel lo crea, con
+-- el mismo formato que usa el resto del juego.
+local function mostrarNombreEnMascota(modelo, nombre)
+	if not modelo then return "sin modelo" end
+	if not modelo.Parent then return "modelo destruido" end
+	-- Puede haber mas de un cartel sobre la misma mascota; si solo se escribe
+	-- en el primero, el otro se queda con el nombre viejo y se ven los dos.
+	local escritos = 0
+	for _, desc in ipairs(modelo:GetDescendants()) do
+		if desc.Name == "NombreDonanteGui" then
+			local lblExistente = desc:FindFirstChildOfClass("TextLabel")
+			if lblExistente then
+				lblExistente.Text = nombre or ""
+				escritos += 1
+			end
+		end
+	end
+	if escritos > 0 then
+		return string.format("escrito x%d", escritos)
+	end
+	local bill = nil
+	do
+		if not nombre or nombre == "" then return "sin nombre" end
+		local parte = modelo:FindFirstChildWhichIsA("BasePart", true)
+		if not parte then return "sin parte" end
+		bill = Instance.new("BillboardGui")
+		bill.Name = "NombreDonanteGui"
+		bill.Size = UDim2.new(0, 200, 0, 40)
+		bill.StudsOffset = Vector3.new(0, 5, 0)
+		bill.AlwaysOnTop = true
+		bill.MaxDistance = 200
+		local lblNuevo = Instance.new("TextLabel")
+		lblNuevo.Size = UDim2.new(1, 0, 1, 0)
+		lblNuevo.BackgroundTransparency = 1
+		lblNuevo.TextColor3 = Color3.fromRGB(255, 255, 100)
+		lblNuevo.TextStrokeTransparency = 0
+		lblNuevo.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		lblNuevo.TextScaled = true
+		lblNuevo.Font = Enum.Font.GothamBold
+		lblNuevo.Parent = bill
+		bill.Parent = parte
+	end
+	local lbl = bill and bill:FindFirstChildOfClass("TextLabel")
+	if not lbl then return "sin label" end
+	lbl.Text = nombre or ""
+	return "cartel nuevo"
+end
+
 -- Carpeta de esferas/mascotas
 local esferas = workspace:WaitForChild("Esferas")
 
@@ -2610,6 +2717,7 @@ local function procesarCola(hrp, humanoid, parts)
 		end
 		currentDirection = cantidad > 0 and 1 or -1
 		currentMovimientosRestantes = math.abs(cantidad)
+		iniciarTramos(math.abs(cantidad), Estado.currentNombreDonante)
 		if Estado.siguienteTipoForzado then
 			currentCantidadOriginal = Estado.siguienteTipoForzado
 		else
@@ -2657,6 +2765,7 @@ local function procesarCola(hrp, humanoid, parts)
 				tipoForzadoActual = currentCantidadOriginal
 			end
 			local esfera = crearEsferaEmpuje(hrp, step, cantidad, tipoForzadoActual)
+			Estado.esferaActual = esfera
 
 			-- Sonido de donacion
 			local sonidoDonacion = nil
@@ -2936,12 +3045,21 @@ local function procesarCola(hrp, humanoid, parts)
 				kameClone:PivotTo(kameCF)
 			end
 
+			-- El escudo no pasa por aplicarNombreDonante, asi que la referencia a la
+			-- mascota viva se toma aca, ya pasada la animacion de entrada.
+			Estado.esferaActual = esfera
 			local movPorPasoEscudo = movimientosPorPasoEscudo(movRestantes, durationPerStep, #moveQueue)
 			while movRestantes > 0 do
+				if sumaEnVuelo > 0 then
+					movRestantes = movRestantes + sumaEnVuelo
+					sumaEnVuelo = 0
+					movPorPasoEscudo = movimientosPorPasoEscudo(movRestantes, durationPerStep, #moveQueue)
+				end
 				local consumir = math.min(movPorPasoEscudo, movRestantes)
 				Estado.contadorWinMenos = Estado.contadorWinMenos - consumir
 				movRestantes = movRestantes - consumir
 				currentMovimientosRestantes = movRestantes
+				restantesEnVuelo = movRestantes + sumaEnVuelo
 
 				if Estado.contadorWinMenosLabel then
 					Estado.contadorWinMenosLabel.Text = tostring(math.max(0, Estado.contadorWinMenos))
@@ -3287,13 +3405,33 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 			end
 			local esfera = crearEsferaEmpuje(hrp, step, cantidad, tipoForzadoActual)
+			Estado.esferaActual = esfera
 			local saltarEntrada = (tipoForzadoActual ~= nil) or forzarSaltarEntrada
 			-- Guardar nombre para esta donacion
 			local nombreGuardado = Estado.currentNombreDonante or ""
 			Estado.currentNombreDonante = nombreGuardado
 
 			local function aplicarNombreDonante(modelo)
+				-- La mascota se destruye y se recrea durante la animacion de entrada,
+				-- y esta funcion se llama tras cada reemplazo. Asi que este es el
+				-- punto fiable para quedarse con la mascota viva: la referencia que
+				-- toma el vigilante que rota el nombre.
+				if modelo then Estado.esferaActual = modelo end
 				if nombreGuardado == "" or not modelo then return end
+				-- Antes creaba un cartel nuevo en cada llamada, y como se llama tras
+				-- cada reemplazo de mascota quedaban dos superpuestos: uno se
+				-- actualizaba y el otro se quedaba con el nombre viejo. Si ya hay
+				-- cartel, se reusa.
+				local nombreVigente = Estado.currentNombreDonante
+				if nombreVigente == nil or nombreVigente == "" then
+					nombreVigente = nombreGuardado
+				end
+				local billPrevio = modelo:FindFirstChild("NombreDonanteGui", true)
+				if billPrevio then
+					local lblPrevio = billPrevio:FindFirstChildOfClass("TextLabel")
+					if lblPrevio then lblPrevio.Text = nombreVigente end
+					return
+				end
 				local billNombre = Instance.new("BillboardGui")
 				billNombre.Name = "NombreDonanteGui"
 				billNombre.Size = UDim2.new(0, 200, 0, 40)
@@ -4038,6 +4176,21 @@ local function procesarCola(hrp, humanoid, parts)
 			end
 			aplicarNombreDonante(esfera)
 			while (step > 0 and i <= targetIndex) or (step < 0 and i >= targetIndex) do
+				-- Donaciones del mismo tipo que llegaron en vuelo: estiran el destino
+				-- en vez de arrancar un movimiento nuevo. Lo que se pase del spawn o
+				-- de la win va a los sobrantes, que ya tienen su propio manejo.
+				if sumaEnVuelo > 0 then
+					local extra = sumaEnVuelo
+					sumaEnVuelo = 0
+					local destinoSinAcotar = targetIndex + (step * extra)
+					if destinoSinAcotar < 1 then
+						movimientosSobrantes = movimientosSobrantes + (1 - destinoSinAcotar)
+					elseif destinoSinAcotar > #partsConWin then
+						movimientosSobrantesWin = movimientosSobrantesWin + (destinoSinAcotar - #partsConWin)
+					end
+					targetIndex = math.clamp(destinoSinAcotar, 1, #partsConWin)
+				end
+
 				-- ======= CHEQUEO DE CHOQUE =======
 				if choqueActivo then
 					choqueActivo = false
@@ -4206,6 +4359,10 @@ local function procesarCola(hrp, humanoid, parts)
 						if choqueActivo then break end
 					end
 					currentMovimientosRestantes = step > 0 and (targetIndex - i) or (i - targetIndex)
+					-- sumaEnVuelo entra en la cuenta aunque todavia no se haya absorbido:
+					-- se absorbe al inicio del paso siguiente, y sin esto el nombre
+					-- parpadearia hacia atras durante un paso.
+					restantesEnVuelo = currentMovimientosRestantes + movimientosSobrantes + movimientosSobrantesWin + sumaEnVuelo
 					if tweenInterrupted or choqueActivo then
 						if tweenInterrupted then break end
 						i = i
@@ -4338,6 +4495,10 @@ local function procesarCola(hrp, humanoid, parts)
 				currentMovimientosRestantes = step > 0
 					and (targetIndex - i)
 					or  (i - targetIndex)
+				-- Total que falta, para rotar el nombre: la caminata mas lo que se
+				-- consumira despues en el escudo o en la win, mas lo que llego en
+				-- vuelo y todavia no se absorbe.
+				restantesEnVuelo = currentMovimientosRestantes + movimientosSobrantes + movimientosSobrantesWin + sumaEnVuelo
 				if tweenInterrupted then
 					break
 				end
@@ -4366,12 +4527,19 @@ local function procesarCola(hrp, humanoid, parts)
 				end)
 
 				local movRestantesEscudo = movimientosSobrantes
+				Estado.esferaActual = esfera
 				local movPorPasoEscudo = movimientosPorPasoEscudo(movRestantesEscudo, durationPerStep, #moveQueue)
 				while movRestantesEscudo > 0 do
+					if sumaEnVuelo > 0 then
+						movRestantesEscudo = movRestantesEscudo + sumaEnVuelo
+						sumaEnVuelo = 0
+						movPorPasoEscudo = movimientosPorPasoEscudo(movRestantesEscudo, durationPerStep, #moveQueue)
+					end
 					local consumir = math.min(movPorPasoEscudo, movRestantesEscudo)
 					Estado.contadorWinMenos = Estado.contadorWinMenos - consumir
 					movRestantesEscudo = movRestantesEscudo - consumir
 					currentMovimientosRestantes = movRestantesEscudo
+					restantesEnVuelo = movRestantesEscudo + sumaEnVuelo
 
 					if Estado.contadorWinMenosLabel then
 						Estado.contadorWinMenosLabel.Text = tostring(math.max(0, Estado.contadorWinMenos))
@@ -4689,6 +4857,9 @@ moverNiveles = function(cantidadOrTable: any)
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 	Estado.currentNombreDonante = ""
+	tramosEnVuelo = {}
+	sumaEnVuelo = 0
+	Estado.esferaActual = nil
 	choqueNombreRival = ""
 	if #Estado.colaEpica > 0 then
 		local siguiente = table.remove(Estado.colaEpica, 1)
@@ -8285,10 +8456,17 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
 				choqueCantidadRival = 80
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno, y el nombre rota cuando le toque su tanda.
+				acumularEnVuelo(80, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, 80)
 			end
 		else
+			-- El teclado es solo para pruebas: toma el nombre del cuadro
+			-- "Nombre donante" para que se vea el cartel igual que en vivo.
+			Estado.currentNombreDonante = nombreDonante or ""
 			moverNiveles(80)
 		end
 	elseif accion == "pos300" then
@@ -8302,10 +8480,17 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) then
 				choqueActivo = true
 				choqueCantidadRival = 300
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno, y el nombre rota cuando le toque su tanda.
+				acumularEnVuelo(300, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, 300)
 			end
 		else
+			-- El teclado es solo para pruebas: toma el nombre del cuadro
+			-- "Nombre donante" para que se vea el cartel igual que en vivo.
+			Estado.currentNombreDonante = nombreDonante or ""
 			moverNiveles(300)
 		end
 	elseif accion == "win" then
@@ -8341,10 +8526,17 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
 				choqueCantidadRival = -80
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno, y el nombre rota cuando le toque su tanda.
+				acumularEnVuelo(80, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, -80)
 			end
 		else
+			-- El teclado es solo para pruebas: toma el nombre del cuadro
+			-- "Nombre donante" para que se vea el cartel igual que en vivo.
+			Estado.currentNombreDonante = nombreDonante or ""
 			moverNiveles(-80)
 		end
 	elseif accion == "neg300" then
@@ -8358,10 +8550,17 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) then
 				choqueActivo = true
 				choqueCantidadRival = -300
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno, y el nombre rota cuando le toque su tanda.
+				acumularEnVuelo(300, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, -300)
 			end
 		else
+			-- El teclado es solo para pruebas: toma el nombre del cuadro
+			-- "Nombre donante" para que se vea el cartel igual que en vivo.
+			Estado.currentNombreDonante = nombreDonante or ""
 			moverNiveles(-300)
 		end
 	elseif accion == "quitar" then
@@ -8435,6 +8634,11 @@ local DonacionUnificadaEvent = game:GetService("ReplicatedStorage"):WaitForChild
 DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 	local teclaNum = tonumber(tecla)
 	nombre = nombre or ""
+	if DIAG_VUELO then
+		print(string.format("[VUELO] LLEGA tecla=%s nombre=%q isMoving=%s dir=%s restantes=%s orig=%s tramos=%d",
+			tostring(teclaNum), tostring(nombre), tostring(Estado.isMoving), tostring(currentDirection),
+			tostring(currentMovimientosRestantes), tostring(currentCantidadOriginal), #tramosEnVuelo))
+	end
 	-- Cola visual
 	if _G.agregarColaVisual then
 		_G.agregarColaVisual(teclaNum, nombre)
@@ -8498,6 +8702,10 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				choqueActivo = true
 				choqueCantidadRival = 80
 				choqueNombreRival = nombre
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 80 or currentCantidadOriginal == 81) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
+				-- nombre de quien la mando rota cuando le toque su tanda.
+				acumularEnVuelo(80, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 80, nombre = nombre})
 			end
@@ -8512,6 +8720,10 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				choqueActivo = true
 				choqueCantidadRival = 300
 				choqueNombreRival = nombre
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
+				-- nombre de quien la mando rota cuando le toque su tanda.
+				acumularEnVuelo(300, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 300, nombre = nombre})
 			end
@@ -8526,6 +8738,10 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				choqueActivo = true
 				choqueCantidadRival = -80
 				choqueNombreRival = nombre
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -80 or currentCantidadOriginal == -81) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
+				-- nombre de quien la mando rota cuando le toque su tanda.
+				acumularEnVuelo(80, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -80, nombre = nombre})
 			end
@@ -8540,6 +8756,10 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				choqueActivo = true
 				choqueCantidadRival = -300
 				choqueNombreRival = nombre
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
+				-- nombre de quien la mando rota cuando le toque su tanda.
+				acumularEnVuelo(300, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -300, nombre = nombre})
 			end
@@ -9107,3 +9327,39 @@ do
 	end)
 end
 print("[CHECK] 2 - LocalScript cargado hasta el final")
+
+-- ===================== Rotacion del nombre en vuelo =====================
+-- Un solo bucle en vez de parchear los veintitantos sitios donde se consume
+-- un movimiento. Solo actua si de verdad se acumularon donaciones de varias
+-- personas (#tramosEnVuelo > 1); con una sola, todo queda como antes.
+task.spawn(function()
+	local ultimoNombre = nil
+	local ticks = 0
+	while true do
+		task.wait(0.05)
+		if DIAG_VUELO and Estado.isMoving then
+			ticks += 1
+			if ticks % 20 == 0 then
+				print(string.format("[VUELO] estado tramos=%d restantes=%s suma=%s dir=%s orig=%s tug=%s choque=%s esfera=%s",
+					#tramosEnVuelo, tostring(restantesEnVuelo), tostring(sumaEnVuelo),
+					tostring(currentDirection), tostring(currentCantidadOriginal),
+					tostring(tugOfWarActivo), tostring(choqueActivo),
+					tostring(Estado.esferaActual and Estado.esferaActual.Name or nil)))
+			end
+		end
+		if Estado.isMoving and #tramosEnVuelo > 1 and not tugOfWarActivo and not choqueActivo then
+			local nombre = nombreDelTramoActual(restantesEnVuelo)
+			if nombre ~= ultimoNombre then
+				ultimoNombre = nombre
+				Estado.currentNombreDonante = nombre
+				local ok = mostrarNombreEnMascota(Estado.esferaActual, nombre)
+				if DIAG_VUELO then
+					print(string.format("[VUELO] NOMBRE -> %q (restantes=%s tramos=%d cartel=%s)",
+						tostring(nombre), tostring(restantesEnVuelo), #tramosEnVuelo, tostring(ok)))
+				end
+			end
+		else
+			ultimoNombre = nil
+		end
+	end
+end)
