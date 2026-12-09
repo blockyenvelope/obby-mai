@@ -282,6 +282,29 @@ local function calcularDuracion(cantidad)
 	end
 end
 
+-- ===================== Velocidad del escudo =====================
+-- El escudo consumia un movimiento por paso, asi que una donacion de 300
+-- tardaba mas de diez segundos: por debajo de un frame el paso no puede
+-- bajar, asi que el unico arreglo es consumir varios movimientos por paso.
+-- Ahora se fija el tiempo TOTAL y se reparte la cantidad en ese tiempo.
+local ESCUDO_SEGUNDOS = 2.5              -- duracion objetivo del escudo completo
+local ESCUDO_SEGUNDOS_MINIMO = 0.8       -- piso cuando hay donaciones esperando
+local ESCUDO_RECORTE_POR_PENDIENTE = 0.5 -- cada donacion en cola lo acelera
+
+-- Movimientos de escudo a consumir por paso. Devuelve 1 para las donaciones
+-- chicas, que se siguen viendo igual que antes, y mas para las grandes o
+-- cuando hay cola esperando su turno.
+local function movimientosPorPasoEscudo(total, duracionPaso, pendientes)
+	local objetivo = ESCUDO_SEGUNDOS
+	if pendientes and pendientes > 0 then
+		objetivo = objetivo / (1 + pendientes * ESCUDO_RECORTE_POR_PENDIENTE)
+		objetivo = math.max(ESCUDO_SEGUNDOS_MINIMO, objetivo)
+	end
+	local duracionReal = math.max(duracionPaso or 0, 1 / 60)
+	local pasosQueCaben = math.max(1, math.floor(objetivo / duracionReal))
+	return math.max(1, math.ceil(total / pasosQueCaben))
+end
+
 -- Carpeta de esferas/mascotas
 local esferas = workspace:WaitForChild("Esferas")
 
@@ -2913,13 +2936,15 @@ local function procesarCola(hrp, humanoid, parts)
 				kameClone:PivotTo(kameCF)
 			end
 
+			local movPorPasoEscudo = movimientosPorPasoEscudo(movRestantes, durationPerStep, #moveQueue)
 			while movRestantes > 0 do
-				Estado.contadorWinMenos = Estado.contadorWinMenos - 1
-				movRestantes = movRestantes - 1
+				local consumir = math.min(movPorPasoEscudo, movRestantes)
+				Estado.contadorWinMenos = Estado.contadorWinMenos - consumir
+				movRestantes = movRestantes - consumir
 				currentMovimientosRestantes = movRestantes
 
 				if Estado.contadorWinMenosLabel then
-					Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
+					Estado.contadorWinMenosLabel.Text = tostring(math.max(0, Estado.contadorWinMenos))
 				end
 
 				local elapsed = 0
@@ -2996,9 +3021,13 @@ local function procesarCola(hrp, humanoid, parts)
 					break
 				end
 
-				if Estado.contadorWinMenos <= 0 then
-					Estado.contadorWinMenos = Estado.contadorWinMenosMax
+				-- Escudo roto: se va una win, el escudo se llena de nuevo y los
+				-- movimientos que sobran siguen bajandolo en vez de perderse. El
+				-- excedente se arrastra: si quedaban 3 y se consumieron 5, el escudo
+				-- nuevo arranca en Max - 2.
+				while Estado.contadorWinMenos <= 0 do
 					Estado.winsActuales = Estado.winsActuales - 1
+					Estado.contadorWinMenos = Estado.contadorWinMenos + Estado.contadorWinMenosMax
 					if Estado.winsLabel then
 						Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 						verificarKickCountdown()
@@ -3006,7 +3035,6 @@ local function procesarCola(hrp, humanoid, parts)
 					if Estado.contadorWinMenosLabel then
 						Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 					end
-					break
 				end
 
 				if tweenInterrupted then break end
@@ -4338,13 +4366,15 @@ local function procesarCola(hrp, humanoid, parts)
 				end)
 
 				local movRestantesEscudo = movimientosSobrantes
+				local movPorPasoEscudo = movimientosPorPasoEscudo(movRestantesEscudo, durationPerStep, #moveQueue)
 				while movRestantesEscudo > 0 do
-					Estado.contadorWinMenos = Estado.contadorWinMenos - 1
-					movRestantesEscudo = movRestantesEscudo - 1
+					local consumir = math.min(movPorPasoEscudo, movRestantesEscudo)
+					Estado.contadorWinMenos = Estado.contadorWinMenos - consumir
+					movRestantesEscudo = movRestantesEscudo - consumir
 					currentMovimientosRestantes = movRestantesEscudo
 
 					if Estado.contadorWinMenosLabel then
-						Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
+						Estado.contadorWinMenosLabel.Text = tostring(math.max(0, Estado.contadorWinMenos))
 					end
 
 					local elapsed = 0
@@ -4422,9 +4452,13 @@ local function procesarCola(hrp, humanoid, parts)
 						break
 					end
 
-					if Estado.contadorWinMenos <= 0 then
-						Estado.contadorWinMenos = Estado.contadorWinMenosMax
+					-- Escudo roto: se va una win, el escudo se llena de nuevo y los
+					-- movimientos que sobran siguen bajandolo en vez de perderse. El
+					-- excedente se arrastra: si quedaban 3 y se consumieron 5, el escudo
+					-- nuevo arranca en Max - 2.
+					while Estado.contadorWinMenos <= 0 do
 						Estado.winsActuales = Estado.winsActuales - 1
+						Estado.contadorWinMenos = Estado.contadorWinMenos + Estado.contadorWinMenosMax
 						if Estado.winsLabel then
 							Estado.winsLabel.Text = "Wins: " .. Estado.winsActuales .. " / " .. Estado.winsMaximas
 							verificarKickCountdown()
@@ -4432,7 +4466,6 @@ local function procesarCola(hrp, humanoid, parts)
 						if Estado.contadorWinMenosLabel then
 							Estado.contadorWinMenosLabel.Text = tostring(Estado.contadorWinMenos)
 						end
-						break
 					end
 
 					if tweenInterrupted then break end
