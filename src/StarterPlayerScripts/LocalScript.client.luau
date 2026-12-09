@@ -15,6 +15,22 @@ local folder = workspace:WaitForChild("Platforms")
 -- puede empezar a correr antes de que sus modulos hermanos hayan llegado.
 local Estado = require(script.Parent:WaitForChild("Estado"))
 local Camara = require(script.Parent:WaitForChild("Camara"))
+-- La barra es decorativa: si por lo que sea el modulo no llega, el juego
+-- tiene que seguir funcionando igual. Por eso espera con limite y, si falla,
+-- se reemplaza por un maniqui que no hace nada.
+local Barra
+do
+	local ok, modulo = pcall(function()
+		return require(script.Parent:WaitForChild("Barra", 10))
+	end)
+	if ok and type(modulo) == "table" then
+		Barra = modulo
+	else
+		warn("[Barra] modulo no disponible, la barra superior queda desactivada")
+		local nada = function() end
+		Barra = {choque = nada, solo = nada, ocultar = nada, ocultarSolo = nada, modo = nada}
+	end
+end
 
 
 -- Las variables de estado viven ahora en el modulo Estado
@@ -124,10 +140,13 @@ local tugOfWarActivo = false
 local tugMaxAlcanzado = 0
 local tugDogQueue = {}
 local tugCatQueue = {}
-local tugBarraFill = nil
-local tugDogLabel = nil
-local tugCatLabel = nil
-local tugFrame = nil
+-- Ultimo donante de una cola del choque, para mostrarlo en la barra.
+local function ultimoDonante(cola)
+	if cola and #cola > 0 then
+		return cola[#cola].donante or ""
+	end
+	return ""
+end
 local choqueCantidadRival = 0
 local choqueEsferaRival = nil
 local choqueRainbowRival = nil
@@ -2167,14 +2186,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		local nombreCatInicial = stepOriginal < 0 and (nombreOriginal or "") or (choqueNombreRival or "")
 		tugDogQueue = {{donante = nombreDogInicial, cantidad = dogPowerInicial}}
 		tugCatQueue = {{donante = nombreCatInicial, cantidad = catPowerInicial}}
-		if tugFrame then tugFrame.Visible = true end
-		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
-		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
-		if tugBarraFill then
-			local total = tugDogPower + tugCatPower
-			local ratio = total > 0 and (tugDogPower / total) or 0.5
-			tugBarraFill.Size = UDim2.new(ratio, 0, 1, 0)
-		end
+		Barra.choque(tugDogPower, tugCatPower, nombreDogInicial, nombreCatInicial)
 	end
 	-- Consumir movimientos simultaneamente (Mai quieta)
 	local consumidos = 0
@@ -2242,13 +2254,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 			elseif tugMaxAlcanzado >= 600 then durationPerConsume = 0.013
 			else durationPerConsume = 0.02
 			end
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
-			if tugBarraFill then
-				local total = math.max(0, tugDogPower) + math.max(0, tugCatPower)
-				local ratio = total > 0 and (math.max(0, tugDogPower) / total) or 0.5
-				tugBarraFill.Size = UDim2.new(ratio, 0, 1, 0)
-			end
+			Barra.choque(tugDogPower, tugCatPower, ultimoDonante(tugDogQueue), ultimoDonante(tugCatQueue))
 			if choqueIggy then actualizarEsfera(choqueIggy, hrp, 1) end
 			if choqueBingus then actualizarEsfera(choqueBingus, hrp, -1) end
 			if choqueWindPos and choqueIggy then
@@ -2297,13 +2303,13 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		tugOfWarActivo = false
 		tugDogPower = 0
 		tugCatPower = 0
-		if tugFrame then tugFrame.Visible = false end
+		Barra.ocultar()
 	end
 	if esChoque30 then
 		tugOfWarActivo = false
 		tugDogPower = 0
 		tugCatPower = 0
-		if tugFrame then tugFrame.Visible = false end
+		Barra.ocultar()
 	end
 	if esChoque30 then
 		-- Destruir toda la visual del choque 30
@@ -4133,12 +4139,15 @@ local function procesarCola(hrp, humanoid, parts)
 						--      parada en el spawn, antes de llegar al escudo).
 						local destinoSinAcotar = closestIndex + (nuevoStep * nuevaCantidad)
 						movimientosSobrantes = 0
+						movimientosSobrantesWin = 0
 						if destinoSinAcotar < 1 then
 							movimientosSobrantes = 1 - destinoSinAcotar
+						elseif destinoSinAcotar > #partsConWin then
+							movimientosSobrantesWin = destinoSinAcotar - #partsConWin
 						end
 						targetIndex = math.clamp(destinoSinAcotar, 1, #partsConWin)
-						print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s",
-							tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes)))
+						print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s sobranWin=%s",
+							tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes), tostring(movimientosSobrantesWin)))
 						durationPerStep = calcularDuracion(nuevaCantidad)
 						i = closestIndex + nuevoStep
 
@@ -4888,67 +4897,6 @@ descontarWinsInmediato = function(cantidad)
 end
 
 -- TUG OF WAR GUI: barra horizontal centrada con labels Dog Power y Cat Power
-local function crearTugOfWarGui()
-	local playerGui = player:WaitForChild("PlayerGui")
-	local anterior = playerGui:FindFirstChild("TugOfWarGui")
-	if anterior then anterior:Destroy() end
-	local screenGui = Instance.new("ScreenGui")
-	screenGui.Name = "TugOfWarGui"
-	screenGui.ResetOnSpawn = false
-	screenGui.Parent = playerGui
-	local frame = Instance.new("Frame")
-	frame.Name = "TugFrame"
-	frame.Size = UDim2.new(0, 600, 0, 60)
-	frame.Position = UDim2.new(0.5, -300, 0.35, 0)
-	frame.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
-	frame.BorderSizePixel = 0
-	frame.Visible = false
-	frame.Parent = screenGui
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 12)
-	corner.Parent = frame
-	local barraFill = Instance.new("Frame")
-	barraFill.Name = "BarraFill"
-	barraFill.Size = UDim2.new(0.5, 0, 1, 0)
-	barraFill.Position = UDim2.new(0, 0, 0, 0)
-	barraFill.BackgroundColor3 = Color3.fromRGB(60, 200, 80)
-	barraFill.BorderSizePixel = 0
-	barraFill.Parent = frame
-	local cornerFill = Instance.new("UICorner")
-	cornerFill.CornerRadius = UDim.new(0, 12)
-	cornerFill.Parent = barraFill
-	local dogLabel = Instance.new("TextLabel")
-	dogLabel.Name = "DogLabel"
-	dogLabel.Size = UDim2.new(0.5, 0, 1, 0)
-	dogLabel.Position = UDim2.new(0, 0, 0, 0)
-	dogLabel.BackgroundTransparency = 1
-	dogLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	dogLabel.TextStrokeTransparency = 0
-	dogLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	dogLabel.TextScaled = true
-	dogLabel.Font = Enum.Font.GothamBold
-	dogLabel.Text = "Dog Power: 0"
-	dogLabel.ZIndex = 2
-	dogLabel.Parent = frame
-	local catLabel = Instance.new("TextLabel")
-	catLabel.Name = "CatLabel"
-	catLabel.Size = UDim2.new(0.5, 0, 1, 0)
-	catLabel.Position = UDim2.new(0.5, 0, 0, 0)
-	catLabel.BackgroundTransparency = 1
-	catLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	catLabel.TextStrokeTransparency = 0
-	catLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	catLabel.TextScaled = true
-	catLabel.Font = Enum.Font.GothamBold
-	catLabel.Text = "Cat Power: 0"
-	catLabel.ZIndex = 2
-	catLabel.Parent = frame
-	tugFrame = frame
-	tugBarraFill = barraFill
-	tugDogLabel = dogLabel
-	tugCatLabel = catLabel
-end
-crearTugOfWarGui()
 -- CONTADOR WIN MENOS (arriba del spawn)
 local function crearContadorWinMenos()
 	local spawnPoint = workspace:WaitForChild("SpawnPoint", 10)
@@ -4991,7 +4939,6 @@ player.CharacterAdded:Connect(function()
 	Estado.winCooldown = false
 	resetearColores()
 	crearContadorWinMenos()
-	crearTugOfWarGui()
 	local character = player.Character
 	local hrp = character and character:FindFirstChild("HumanoidRootPart")
 	local spawnLocation = workspace:FindFirstChild("SpawnPoint")
@@ -8261,7 +8208,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			tugDogPower = tugDogPower + 300
 			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
 			table.insert(tugDogQueue, {donante = nombreDonante or "", cantidad = 300})
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+			Barra.choque(tugDogPower, tugCatPower, nombreDonante or "", ultimoDonante(tugCatQueue))
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) then
 				choqueActivo = true
@@ -8317,7 +8264,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			tugCatPower = tugCatPower + 300
 			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
 			table.insert(tugCatQueue, {donante = nombreDonante or "", cantidad = 300})
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+			Barra.choque(tugDogPower, tugCatPower, ultimoDonante(tugDogQueue), nombreDonante or "")
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) then
 				choqueActivo = true
@@ -9071,3 +9018,27 @@ do
 	end)
 end
 print("[CHECK] 2 - LocalScript cargado hasta el final")
+
+-- ===================== Barra superior en modo solo =====================
+-- Un solo bucle en vez de parchar los 25 sitios donde cambia el contador.
+-- Durante un choque manda el propio choque; aca solo se atiende el caso de
+-- una donacion grande viajando sola.
+task.spawn(function()
+	while true do
+		task.wait(0.05)
+		if tugOfWarActivo then
+			-- el choque dibuja su propia barra
+		elseif Estado.isMoving
+			and math.abs(currentCantidadOriginal) >= 300
+			and currentMovimientosRestantes > 0 then
+			Barra.solo(
+				currentMovimientosRestantes,
+				math.abs(currentCantidadOriginal),
+				currentDirection > 0,
+				Estado.currentNombreDonante
+			)
+		else
+			Barra.ocultarSolo()
+		end
+	end
+end)
