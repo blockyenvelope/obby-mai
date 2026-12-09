@@ -16,6 +16,22 @@ local folder = workspace:WaitForChild("Platforms")
 local Estado = require(script.Parent:WaitForChild("Estado"))
 local Camara = require(script.Parent:WaitForChild("Camara"))
 
+-- El cartel de combo es decorativo: si el modulo no llega, el juego tiene que
+-- seguir funcionando igual, asi que se reemplaza por un maniqui que no hace nada.
+local Combo
+do
+	local ok, modulo = pcall(function()
+		return require(script.Parent:WaitForChild("Combo", 10))
+	end)
+	if ok and type(modulo) == "table" then
+		Combo = modulo
+	else
+		warn("[Combo] modulo no disponible, el cartel de combo queda desactivado")
+		local nada = function() end
+		Combo = {mostrar = nada, ocultar = nada}
+	end
+end
+
 
 -- Las variables de estado viven ahora en el modulo Estado
 local donacionDioEpica
@@ -4659,6 +4675,13 @@ local function procesarCola(hrp, humanoid, parts)
 
 				local movRestantes = movimientosSobrantesWin
 				while movRestantes > 0 do
+					-- Donaciones del mismo tipo que llegan mientras corre el conteo de la
+					-- win: la caminata ya termino, asi que este bucle es el unico que
+					-- puede recogerlas. Sin esto se quedaban en sumaEnVuelo y se perdian.
+					if sumaEnVuelo > 0 then
+						movRestantes = movRestantes + sumaEnVuelo
+						sumaEnVuelo = 0
+					end
 					-- El conteo final corre en otro hilo. Cuando termina, suma la win,
 					-- apaga enWinPlatform y teletransporta a la plataforma 1.
 					-- Si seguimos quemando movimientos aca, Mai queda anclada en plat 1
@@ -4681,6 +4704,7 @@ local function procesarCola(hrp, humanoid, parts)
 
 					movRestantes = movRestantes - 1
 					currentMovimientosRestantes = movRestantes
+					restantesEnVuelo = movRestantes + sumaEnVuelo
 
 					local elapsed = 0
 					while elapsed < durationPerStep do
@@ -4853,6 +4877,16 @@ moverNiveles = function(cantidadOrTable: any)
 	humanoid.WalkSpeed = 23
 	humanoid.JumpHeight = 12
 	Estado.isMoving = false
+	-- Si quedaron movimientos en vuelo que ningun bucle alcanzo a absorber, se
+	-- reencolan en vez de perderse. Pasa cuando la donacion llega justo entre
+	-- dos etapas del movimiento y ningun bucle esta corriendo.
+	if sumaEnVuelo > 0 then
+		local direccion = currentDirection ~= 0 and currentDirection or 1
+		local pendiente = sumaEnVuelo * direccion
+		sumaEnVuelo = 0
+		table.insert(Estado.colaEpica, {cantidad = pendiente, nombre = Estado.currentNombreDonante})
+		warn(string.format("[VUELO] %d movimientos quedaron sin absorber: se reencolan", math.abs(pendiente)))
+	end
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
@@ -8460,6 +8494,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
 				-- de esperar turno, y el nombre rota cuando le toque su tanda.
 				acumularEnVuelo(80, nombreDonante)
+				-- Por ahora el cartel de combo es solo para esta donacion.
+				Combo.mostrar(#tramosEnVuelo)
 			else
 				table.insert(Estado.colaEpica, 80)
 			end
@@ -8706,6 +8742,8 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
 				-- nombre de quien la mando rota cuando le toque su tanda.
 				acumularEnVuelo(80, nombre)
+				-- Por ahora el cartel de combo es solo para esta donacion.
+				Combo.mostrar(#tramosEnVuelo)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 80, nombre = nombre})
 			end
