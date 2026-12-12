@@ -1,8 +1,13 @@
 --!strict
 -- Combo
 -- Cartel "xN" estilo brasa: entra de golpe, tiembla, y la paleta, el tamano y
--- la sacudida escalan con el numero. Va pegado a la mascota, justo encima del
--- cartel del nombre del donante, sin taparlo.
+-- la sacudida escalan con el numero. Vive en un punto fijo de la pantalla.
+--
+-- Antes iba colgado de la mascota. Pero la mascota se coloca detras de Mai
+-- siguiendo su orientacion, asi que cada vez que ella gira para encarar la
+-- plataforma siguiente la mascota da la vuelta alrededor de ella y el cartel
+-- se iba con el viaje. Fijo en pantalla no se mueve nunca, y de paso desaparece
+-- toda la logica de buscar una mascota viva y recolgar el cartel cuando muere.
 --
 -- El numero que recibe es cuantas donaciones se apilaron en el movimiento en
 -- curso, o sea #tramosEnVuelo del LocalScript. Dos seguidas es x2, tres es x3.
@@ -21,12 +26,25 @@ local jugador = Players.LocalPlayer
 
 -- ===================== Ajustes =====================
 
--- Mismo punto de anclaje que el cartel del nombre, que vive a 5 studs.
-local ALTURA_STUDS = 5
--- Separacion en pixeles entre el borde de abajo del combo y el centro del
--- nombre. El nombre mide 40 px de alto, o sea 20 hacia arriba: con 26 queda
--- holgura. Sube este numero si lo ves muy pegado.
-local SEPARACION = 26
+-- Donde se planta cada cartel, en fracciones de la pantalla. El lado que sube
+-- a la izquierda, el que baja a la derecha, y el de siempre al medio.
+--
+-- ALTO manda la altura de los tres. Esta alto a proposito: mas abajo se cruzaba
+-- con el numero de plataforma, que flota sobre Mai a media pantalla. Arriba
+-- solo esta el contador de wins, y el panel del conteo final, que casi siempre
+-- esta oculto. Si hay que moverlos, este es el unico numero.
+local ALTO = 0.26
+local POS_X = {
+	["principal"] = 0.5,
+	["perro"] = 0.24,
+	["chica-arriba"] = 0.24,
+	["gato"] = 0.76,
+	["chica-abajo"] = 0.76,
+}
+local POS_X_POR_DEFECTO = 0.5
+-- Tamano de la caja que lo contiene. El numero y la etiqueta se centran dentro.
+local ANCHO_CAJA = 340
+local ALTO_CAJA = 120
 -- Multiplicador global del tamano. Si el cartel sale muy chico o muy grande,
 -- este es el unico numero que hay que mover.
 local ESCALA = 1
@@ -35,10 +53,6 @@ local PERSISTE_DESDE = 5
 -- Para los combos que no persisten: cuanto se queda quieto antes de irse.
 local SEGUNDOS_QUIETO = 1.1
 local SEGUNDOS_SALIDA = 0.35
--- Hasta cuantos segundos esperar a que haya una mascota viva. La segunda
--- donacion suele llegar mientras la mascota se esta reemplazando en la
--- animacion de entrada, y sin esta espera ese combo no se veria nunca.
-local SEGUNDOS_ESPERA_MASCOTA = 1.2
 
 type Nivel = {
 	minimo: number,
@@ -150,85 +164,59 @@ local function detenerSacudida(r: Ranura)
 	end
 end
 
--- El cartel sigue en pie? Muere junto con la mascota a la que esta colgado.
+-- El cartel sigue en pie?
 local function vivas(r: Ranura): boolean
 	local p = r.piezas
 	return p ~= nil and p.marco.Parent ~= nil
 end
 
--- La parte de la mascota a la que colgar el cartel: la misma a la que el juego
--- le cuelga el nombre.
-local function parteDe(modelo: Instance?): BasePart?
-	if not modelo or not modelo.Parent then
+-- La capa donde viven todos los carteles. Una sola, compartida, creada la
+-- primera vez que hace falta. No se destruye nunca: los carteles van y vienen
+-- adentro.
+local capa: ScreenGui? = nil
+local function capaDeCarteles(): ScreenGui?
+	if capa and capa.Parent then
+		return capa
+	end
+	local pg = jugador:FindFirstChildOfClass("PlayerGui")
+	if not pg then
 		return nil
 	end
-	if modelo:IsA("BasePart") then
-		return modelo
-	end
-	return modelo:FindFirstChildWhichIsA("BasePart", true)
+	local nueva = Instance.new("ScreenGui")
+	nueva.Name = "ComboGui"
+	nueva.ResetOnSpawn = false
+	nueva.IgnoreGuiInset = true
+	nueva.DisplayOrder = 50
+	nueva.Parent = pg
+	capa = nueva
+	return nueva
 end
 
--- De donde colgarse cuando no hay ninguna mascota. Sin esto, una racha de
--- donaciones chicas no se veria nunca: cada una termina su movimiento antes de
--- que llegue la siguiente, asi que en el momento de mostrar el cartel no hay
--- mascota a la que agarrarse.
-local function parteDeMai(): BasePart?
-	local pj = jugador.Character
-	if not pj then
+-- El centro de la caja de esta ranura, en coordenadas de pantalla.
+local function centroDe(r: Ranura): UDim2
+	local x = POS_X[r.nombre] or POS_X_POR_DEFECTO
+	return UDim2.new(x, 0, ALTO, 0)
+end
+
+local function construir(r: Ranura): Piezas?
+	local padre = capaDeCarteles()
+	if not padre then
 		return nil
 	end
-	local parte = pj:FindFirstChild("Head") or pj:FindFirstChild("HumanoidRootPart")
-	if parte and parte:IsA("BasePart") then
-		return parte
-	end
-	return nil
-end
-
--- Espera a que haya una mascota viva, hasta el limite.
-local function esperarParte(r: Ranura, mia: number): BasePart?
-	local limite = os.clock() + SEGUNDOS_ESPERA_MASCOTA
-	while true do
-		if r.generacion ~= mia then
-			return nil
-		end
-		local parte = parteDe(r.modelo or Estado.esferaActual)
-		if parte then
-			return parte
-		end
-		if os.clock() >= limite then
-			-- La ranura con mascota propia (las del choque) espera a la suya y a
-			-- ninguna otra. La principal se cuelga de Mai antes que no verse.
-			return (r.modelo == nil) and parteDeMai() or nil
-		end
-		task.wait()
-	end
-end
-
-local function construir(parte: BasePart, r: Ranura): Piezas
-	local nombreGui = "ComboGui_" .. r.nombre
-	local viejo = parte:FindFirstChild(nombreGui)
+	local nombreMarco = "Combo_" .. r.nombre
+	local viejo = padre:FindFirstChild(nombreMarco)
 	if viejo then
 		viejo:Destroy()
 	end
 
-	local bill = Instance.new("BillboardGui")
-	bill.Name = nombreGui
-	bill.Size = UDim2.fromOffset(400, 220)
-	bill.StudsOffset = Vector3.new(0, ALTURA_STUDS, 0)
-	bill.AlwaysOnTop = true
-	bill.MaxDistance = 200
-	bill.Parent = parte
-
-	-- El billboard queda centrado en el mismo punto que el nombre. El
-	-- contenedor se ancla por abajo y sube SEPARACION pixeles desde ese centro,
-	-- asi el combo siempre queda por encima del nombre y nunca sobre el.
+	-- Anclado por el centro, en el punto fijo que le toca a esta ranura.
 	local marco = Instance.new("Frame")
-	marco.Name = "Contenedor"
-	marco.AnchorPoint = Vector2.new(0.5, 1)
-	marco.Position = UDim2.new(0.5, 0, 0.5, -SEPARACION)
-	marco.Size = UDim2.fromOffset(400, 120)
+	marco.Name = nombreMarco
+	marco.AnchorPoint = Vector2.new(0.5, 0.5)
+	marco.Position = centroDe(r)
+	marco.Size = UDim2.fromOffset(ANCHO_CAJA, ALTO_CAJA)
 	marco.BackgroundTransparency = 1
-	marco.Parent = bill
+	marco.Parent = padre
 
 	local uiEscala = Instance.new("UIScale")
 	uiEscala.Scale = 1
@@ -238,7 +226,7 @@ local function construir(parte: BasePart, r: Ranura): Piezas
 	numero.Name = "Numero"
 	numero.AnchorPoint = Vector2.new(0.5, 1)
 	numero.Position = UDim2.new(0.5, 0, 1, -22)
-	numero.Size = UDim2.fromOffset(400, 90)
+	numero.Size = UDim2.new(1, 0, 0, 90)
 	numero.BackgroundTransparency = 1
 	numero.Font = Enum.Font.GothamBlack
 	numero.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -255,7 +243,7 @@ local function construir(parte: BasePart, r: Ranura): Piezas
 	nivel.Name = "Nivel"
 	nivel.AnchorPoint = Vector2.new(0.5, 1)
 	nivel.Position = UDim2.new(0.5, 0, 1, 0)
-	nivel.Size = UDim2.fromOffset(400, 20)
+	nivel.Size = UDim2.new(1, 0, 0, 20)
 	nivel.BackgroundTransparency = 1
 	nivel.Font = Enum.Font.GothamBlack
 	nivel.TextSize = 18
@@ -280,7 +268,7 @@ end
 
 local function sacudir(r: Ranura, marco: Frame, fuerza: number)
 	detenerSacudida(r)
-	local baseY = -SEPARACION
+	local centro = centroDe(r)
 	r.sacudiendo = RunService.RenderStepped:Connect(function()
 		if not marco.Parent then
 			detenerSacudida(r)
@@ -288,7 +276,7 @@ local function sacudir(r: Ranura, marco: Frame, fuerza: number)
 		end
 		local dx = (math.random() - 0.5) * 2 * fuerza
 		local dy = (math.random() - 0.5) * 2 * fuerza
-		marco.Position = UDim2.new(0.5, dx, 0.5, baseY + dy)
+		marco.Position = UDim2.new(centro.X.Scale, dx, centro.Y.Scale, dy)
 	end)
 end
 
@@ -363,7 +351,8 @@ local function desvanecer(r: Ranura, p: Piezas, mia: number)
 		return
 	end
 	local info = TweenInfo.new(SEGUNDOS_SALIDA, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	TweenService:Create(p.marco, info, { Position = UDim2.new(0.5, 0, 0.5, -SEPARACION - 18) }):Play()
+	local centro = centroDe(r)
+	TweenService:Create(p.marco, info, { Position = UDim2.new(centro.X.Scale, 0, centro.Y.Scale, -18) }):Play()
 	TweenService:Create(p.numero, info, { TextTransparency = 1 }):Play()
 	TweenService:Create(p.nivel, info, { TextTransparency = 1 }):Play()
 	TweenService:Create(p.borde, info, { Transparency = 1 }):Play()
@@ -372,10 +361,7 @@ local function desvanecer(r: Ranura, p: Piezas, mia: number)
 	if r.generacion ~= mia then
 		return
 	end
-	local bill = p.marco.Parent
-	if bill then
-		bill:Destroy()
-	end
+	p.marco:Destroy()
 	if r.piezas == p then
 		r.piezas = nil
 	end
@@ -395,18 +381,9 @@ function Combo.mostrar(n: number, nombreRanura: string?, modelo: Instance?)
 	end
 
 	local r = ranuraDe(nombreRanura)
-	-- La mascota se asigna siempre, incluso nil: nil quiere decir "la que este
-	-- empujando, o Mai si no hay ninguna". Si se guardara la anterior, un cartel
-	-- seguiria colgado de la mascota de una pelea que ya termino.
-	if r.modelo ~= modelo and r.piezas then
-		-- Cambio de mascota: el cartel viejo colgaba de la anterior, asi que se
-		-- tira y se rehace sobre la nueva en vez de quedarse en el aire.
-		local bill = r.piezas.marco.Parent
-		if bill then
-			bill:Destroy()
-		end
-		r.piezas = nil
-	end
+	-- modelo ya no se usa para nada: el cartel vive en un punto fijo de la
+	-- pantalla. Se sigue recibiendo para no tocar las dieciseis llamadas del
+	-- LocalScript, y se guarda solo para que el log diga de que lado vino.
 	r.modelo = modelo
 	r.generacion += 1
 	local mia = r.generacion
@@ -415,17 +392,14 @@ function Combo.mostrar(n: number, nombreRanura: string?, modelo: Instance?)
 
 	task.spawn(function()
 		local primera = not vivas(r)
-		log(string.format("mostrar %s x%d modelo=%s %s", r.nombre, n, comoSeLlama(modelo),
+		log(string.format("mostrar %s x%d (de %s) %s", r.nombre, n, comoSeLlama(modelo),
 			primera and "(cartel nuevo)" or "(sube el que ya estaba)"))
 		if primera then
-			local parte = esperarParte(r, mia)
-			if not parte or r.generacion ~= mia then
-				log(string.format("  %s NO se pudo colgar: no habia mascota", r.nombre))
+			r.piezas = construir(r)
+			if not r.piezas then
+				log(string.format("  %s no se pudo dibujar: todavia no hay PlayerGui", r.nombre))
 				return
 			end
-			log(string.format("  %s colgado de %s (dentro de %s)", r.nombre, parte.Name,
-				comoSeLlama(parte.Parent)))
-			r.piezas = construir(parte, r)
 		end
 		local p = r.piezas
 		if not p or r.generacion ~= mia then
@@ -481,33 +455,16 @@ function Combo.ocultarTodo()
 	end
 end
 
--- Vigilante del cartel persistente. Baja el combo cuando termina la donacion,
--- y lo vuelve a colgar si la mascota fue reemplazada mientras estaba arriba.
--- Va aca y no en el LocalScript a proposito: el mismo calculo repetido en
--- varios sitios del LocalScript ya nos costo tres bugs, y asi no hay ningun
--- punto que haya que acordarse de enganchar.
+-- Vigilante del cartel persistente: lo baja cuando termina la donacion. Antes
+-- tambien tenia que recolgarlo cada vez que moria la mascota de la que
+-- colgaba; en la pantalla eso ya no pasa, el cartel se queda donde esta.
 task.spawn(function()
 	while true do
 		task.wait(0.1)
 		for _, r in ranuras do
-			if r.persistente then
-				if not Estado.isMoving then
-					log(string.format("baja %s: Mai dejo de moverse", r.nombre))
-					Combo.ocultar(r.nombre)
-				elseif not vivas(r) then
-					local parte = parteDe(r.modelo or Estado.esferaActual)
-					if not parte and r.modelo == nil then
-						parte = parteDeMai()
-					end
-					if parte then
-						log(string.format("revive %s x%d sobre %s (dentro de %s)", r.nombre,
-							r.numeroActual, parte.Name, comoSeLlama(parte.Parent)))
-						local p = construir(parte, r)
-						r.piezas = p
-						aplicar(r, p, r.numeroActual)
-						p.escala.Scale = 1
-					end
-				end
+			if r.persistente and not Estado.isMoving then
+				log(string.format("baja %s: Mai dejo de moverse", r.nombre))
+				Combo.ocultar(r.nombre)
 			end
 		end
 	end

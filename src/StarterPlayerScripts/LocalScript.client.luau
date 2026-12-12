@@ -106,6 +106,78 @@ local donacionGatoBotas
 local verificarKickCountdown
 local descontarWinsInmediato
 local ejecutarRuleta
+
+-- ===================== La cola epica, en un solo sitio =====================
+-- Este bloque estaba copiado siete veces, una al final de cada donacion grande,
+-- y las copias se fueron separando entre si. Costaba dos bugs:
+--
+--   1. Seis de las siete no reconocian "gatobotas". Una donacion del gato con
+--      botas encolada mientras corria otra cosa se perdia sin dejar rastro:
+--      sin error, sin reintento, simplemente no pasaba.
+--   2. Seis le pasaban a moverNiveles solo siguiente.cantidad en vez de la
+--      tabla entera, y ahi se perdian "tipo" y "saltarAnimacion". Por eso una
+--      donacion encolada durante el conteo final repetia la animacion de
+--      entrada de su mascota: la primera salia bien y el resto no.
+--
+-- Ahora hay una sola. Un tipo nuevo se agrega aca y vale para los siete sitios.
+local function procesarSiguienteEpica()
+	if #Estado.colaEpica == 0 then
+		return
+	end
+	local siguiente = table.remove(Estado.colaEpica, 1)
+	if siguiente == "win" then
+		task.spawn(function() donacionWinEpica("") end)
+	elseif siguiente == "quitar" then
+		task.spawn(function() donacionQuitarWin("") end)
+	elseif siguiente == "dio" then
+		task.spawn(donacionDioEpica)
+	elseif siguiente == "cheemgod" then
+		task.spawn(function() donacionCheemGod("", 4) end)
+	elseif siguiente == "cheemgod10" then
+		task.spawn(function() donacionCheemGod("", 10) end)
+	elseif siguiente == "cheemgod30" then
+		task.spawn(function() donacionCheemGod("", 30) end)
+	elseif siguiente == "gatobotas" then
+		task.spawn(function() donacionGatoBotas("", 4) end)
+	elseif siguiente == "gatobotas10" then
+		task.spawn(function() donacionGatoBotas("", 10) end)
+	elseif siguiente == "gatobotas30" then
+		task.spawn(function() donacionGatoBotas("", 30) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas10" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas30" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
+		task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
+		task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
+		task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "win" then
+		task.spawn(function() donacionWinEpica(siguiente.nombre) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
+		task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
+		task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
+	elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
+		task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
+	elseif type(siguiente) == "table" and siguiente.cantidad then
+		Estado.currentNombreDonante = siguiente.nombre or ""
+		-- La tabla entera, no solo la cantidad: moverNiveles la conserva en su
+		-- cola y el bucle de movimiento lee de ahi el tipo y saltarAnimacion.
+		-- Pasando solo el numero esos dos campos se pierden y la mascota
+		-- repite su animacion de entrada.
+		task.spawn(function() moverNiveles(siguiente) end)
+	elseif type(siguiente) == "number" then
+		task.spawn(function() moverNiveles(siguiente) end)
+	end
+end
 local nombreDonante = ""
 local NombreDonanteEvent = game:GetService("ReplicatedStorage"):WaitForChild("NombreDonanteEvent")
 NombreDonanteEvent.OnClientEvent:Connect(function(nombre)
@@ -506,7 +578,7 @@ local function sumarPoderTug(lado, cantidad, donante, cuentaCombo)
 	end
 end
 
--- Donaciones chicas (1, 2, 6 y 7): no se suman en vuelo, cada una arranca su
+-- Donaciones chicas (1 y 6): no se suman en vuelo, cada una arranca su
 -- propio movimiento, asi que comboActual no las cuenta nunca. Llevan su racha
 -- aparte y el cartel recien sale cuando pasa de COMBO_CHICAS_MINIMO seguidas.
 -- Log de combos. Se prende y apaga desde Estado.DIAG_COMBO, que tambien usa el
@@ -523,10 +595,10 @@ local COMBO_CHICAS_MINIMO = 10
 -- atarla al movimiento ponia la cuenta en cero cada vez y el cartel no salia
 -- nunca, ni con treinta donaciones seguidas.
 local COMBO_CHICAS_SEGUNDOS = 8
--- Una racha por lado: las que suben (1 y 2) y las que bajan (6 y 7). Si se
--- cruzan en un choque, cada una lleva su cuenta y su cartel sobre su propia
--- mascota, en vez de pelearse por uno solo. Las ranuras son aparte de las del
--- choque con barra para que no se tapen entre ellas.
+-- Una racha por lado: la que sube (1) y la que baja (6). Si se cruzan en un
+-- choque, cada una lleva su cuenta y su cartel sobre su propia mascota, en vez
+-- de pelearse por uno solo. Las ranuras son aparte de las del choque con barra
+-- para que no se tapen entre ellas.
 local comboChicas = {arriba = 0, abajo = 0}
 local comboChicasUltima = {arriba = 0, abajo = 0}
 local RANURA_CHICA = {arriba = "chica-arriba", abajo = "chica-abajo"}
@@ -534,7 +606,10 @@ local RANURA_CHICA = {arriba = "chica-arriba", abajo = "chica-abajo"}
 -- Son las mismas cuatro, asi que una tabla las empareja y la cuenta sale igual
 -- se mande desde donde se mande.
 local ACCION_A_DONACION = {pos3 = 1, pos30 = 2, neg3 = 6, neg30 = 7}
-local LADO_CHICA = {[1] = "arriba", [2] = "arriba", [6] = "abajo", [7] = "abajo"}
+-- Solo la 1 y la 6 llevan racha de a diez. La 2 y la 7 pasaron a tener combo
+-- normal, desde x2, igual que las de 80 y 300: aparecen aca como cualquier otra
+-- donacion grande, o sea cortando la racha en vez de alimentarla.
+local LADO_CHICA = {[1] = "arriba", [6] = "abajo"}
 local function contarDonacionChica(teclaNum, etiqueta)
 	logCombo(string.format("llega %s | moviendo=%s dir=%d faltan=%d tipo=%d pelea=%s | racha arriba=%d abajo=%d",
 		tostring(etiqueta or teclaNum), tostring(Estado.isMoving), currentDirection,
@@ -1163,45 +1238,7 @@ local function iniciarConteoFinal()
 				Estado.winCooldown = false  -- ahora sí desbloquear, la cola se va a procesar
 
 				-- Disparar el procesamiento de la cola
-				if #Estado.colaEpica > 0 then
-					local siguiente = table.remove(Estado.colaEpica, 1)
-					if siguiente == "win" then
-						task.spawn(function() donacionWinEpica("") end)
-					elseif siguiente == "quitar" then
-						task.spawn(function() donacionQuitarWin("") end)
-					elseif siguiente == "dio" then
-						task.spawn(donacionDioEpica)
-					elseif siguiente == "cheemgod" then
-						task.spawn(function() donacionCheemGod("", 4) end)
-					elseif siguiente == "cheemgod10" then
-						task.spawn(function() donacionCheemGod("", 10) end)
-					elseif siguiente == "cheemgod30" then
-						task.spawn(function() donacionCheemGod("", 30) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-						task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-						task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-						task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-						task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-						task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-						task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-						task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-						task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-					elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-						task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-					elseif type(siguiente) == "table" and siguiente.cantidad then
-						Estado.currentNombreDonante = siguiente.nombre or ""
-						task.spawn(function() moverNiveles(siguiente) end)
-					elseif type(siguiente) == "number" then
-						task.spawn(function() moverNiveles(siguiente) end)
-					end
-				end
+				procesarSiguienteEpica()
 			else
 				task.wait(1)
 				Estado.winCooldown = false
@@ -1584,46 +1621,7 @@ donacionWinEpica = function(nombreWin)
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 
 -- ===================== Donacion 0: Gnarpy =====================
@@ -2005,45 +2003,7 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 
 -- Donacion epica Dio Brando (-3 wins)
@@ -2269,45 +2229,7 @@ donacionDioEpica = function()
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 
 -- =============================================
@@ -5056,9 +4978,15 @@ local function procesarCola(hrp, humanoid, parts)
 						i = closestIndex + nuevoStep
 
 						if not esfera then break end
-						-- Reasegurar anclada para el nuevo movimiento
+						-- Reasegurar anclada para el nuevo movimiento.
+						-- La bandera 'anclada' se pone junto con la propiedad: el
+						-- desanclaje del final es 'if anclada then', asi que anclar sin
+						-- marcarla deja al jugador clavado para siempre. Pasaba con el
+						-- choque 2 vs 7: cada donacion es 30 (bandera false por ser <50)
+						-- pero el resultado acumulado si pasa de 50 y entra aca.
 						if math.abs(resultado) >= 50 then
 							hrp.Anchored = true
+							anclada = true
 						end
 
 						-- Crear sonido del ganador del choque
@@ -5627,45 +5555,7 @@ moverNiveles = function(cantidadOrTable: any)
 	end
 	Estado.esferaActual = nil
 	choqueNombreRival = ""
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 
 -- CONTADOR DE NIVEL SOBRE LA CABEZA
@@ -8175,45 +8065,7 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 	-- Se acabo la cinematica: el HUD vuelve como estaba.
 	devolverPantalla()
 
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 -- === DONACION GATO CON BOTAS (-wins variable: 4/10/30) ===
 donacionGatoBotas = function(nombreDonante, cantidadWins)
@@ -8970,57 +8822,7 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	-- Se acabo la cinematica: el HUD vuelve como estaba.
 	devolverPantalla()
 
-	if #Estado.colaEpica > 0 then
-		local siguiente = table.remove(Estado.colaEpica, 1)
-		if siguiente == "win" then
-			task.spawn(function() donacionWinEpica("") end)
-		elseif siguiente == "quitar" then
-			task.spawn(function() donacionQuitarWin("") end)
-		elseif siguiente == "dio" then
-			task.spawn(donacionDioEpica)
-		elseif siguiente == "cheemgod" then
-			task.spawn(function() donacionCheemGod("", 4) end)
-		elseif siguiente == "cheemgod10" then
-			task.spawn(function() donacionCheemGod("", 10) end)
-		elseif siguiente == "cheemgod30" then
-			task.spawn(function() donacionCheemGod("", 30) end)
-		elseif siguiente == "gatobotas" then
-			task.spawn(function() donacionGatoBotas("", 4) end)
-		elseif siguiente == "gatobotas10" then
-			task.spawn(function() donacionGatoBotas("", 10) end)
-		elseif siguiente == "gatobotas30" then
-			task.spawn(function() donacionGatoBotas("", 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "gatobotas30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod10" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "cheemgod30" then
-			task.spawn(function() donacionCheemGod(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "win" then
-			task.spawn(function() donacionWinEpica(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
-		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
-			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
-		elseif type(siguiente) == "table" and siguiente.cantidad then
-			Estado.currentNombreDonante = siguiente.nombre or ""
-			task.spawn(function() moverNiveles(siguiente.cantidad) end)
-		elseif type(siguiente) == "number" then
-			task.spawn(function() moverNiveles(siguiente) end)
-		end
-	end
+	procesarSiguienteEpica()
 end
 -- === RULETA DE DONACION ===
 local colaRuletasPendientes = {}
@@ -9414,7 +9216,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 	elseif accion == "pos30" then
 		if tugOfWarActivo then
-			sumarPoderTug("perro", 30, nombreDonante, false)
+			sumarPoderTug("perro", 30, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
@@ -9424,7 +9226,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
 				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
 				-- perdian contra una sola del otro lado.
-				acumularEnVuelo(30, nombreDonante, false)
+				acumularEnVuelo(30, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, 30)
 			end
@@ -9503,7 +9305,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 	elseif accion == "neg30" then
 		if tugOfWarActivo then
-			sumarPoderTug("gato", 30, nombreDonante, false)
+			sumarPoderTug("gato", 30, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
@@ -9513,7 +9315,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
 				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
 				-- perdian contra una sola del otro lado.
-				acumularEnVuelo(30, nombreDonante, false)
+				acumularEnVuelo(30, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, -30)
 			end
@@ -9903,7 +9705,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 
 	elseif teclaNum == 2 then
 		if tugOfWarActivo then
-			sumarPoderTug("perro", 30, nombre, false)
+			sumarPoderTug("perro", 30, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
@@ -9914,7 +9716,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
 				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
 				-- perdian contra una sola del otro lado.
-				acumularEnVuelo(30, nombre, false)
+				acumularEnVuelo(30, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 30, nombre = nombre})
 			end
@@ -9947,7 +9749,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 
 	elseif teclaNum == 7 then
 		if tugOfWarActivo then
-			sumarPoderTug("gato", 30, nombre, false)
+			sumarPoderTug("gato", 30, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
@@ -9958,7 +9760,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
 				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
 				-- perdian contra una sola del otro lado.
-				acumularEnVuelo(30, nombre, false)
+				acumularEnVuelo(30, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -30, nombre = nombre})
 			end
