@@ -1,4 +1,11 @@
-print("[CHECK] 1 - arranca el LocalScript")
+-- ===================== Diagnosticos =====================
+-- Todos apagados. Poner en true el que haga falta cuando haya que depurar: los
+-- prints quedan en el codigo, callados, en vez de borrarlos y reescribirlos.
+local DIAG_CARGA = false  -- [CHECK] el LocalScript arranco y termino de cargar
+local DIAG_VUELO = false  -- [VUELO] donaciones acumuladas, rotacion de nombre y combo
+local DIAG_ESC = false    -- [ESC] escudo, sobrantes y resultado de los choques
+
+if DIAG_CARGA then print("[CHECK] 1 - arranca el LocalScript") end
 -- Servicios
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -334,8 +341,6 @@ end
 -- sumaEnVuelo son los movimientos que todavia no se absorbieron.
 -- tramosEnVuelo recuerda de quien es cada tanda, en orden de llegada, para
 -- rotar el nombre sobre la mascota igual que ya hace el tug of war.
--- Diagnostico temporal de la acumulacion en vuelo. Poner en false para callarlo.
-local DIAG_VUELO = true
 local sumaEnVuelo = 0
 -- Direccion a la que pertenecen los movimientos pendientes. Importa cuando un
 -- choque invierte el sentido: esas donaciones venian del lado que perdio, asi
@@ -2942,8 +2947,10 @@ local function procesarCola(hrp, humanoid, parts)
 		if targetSinClamp < 1 then
 			movimientosSobrantes = 1 - targetSinClamp
 		end
-		print(string.format("[ESC] item cantidad=%s desde=%s sinClamp=%s sobranNeg=%s",
-			tostring(cantidad), tostring(closestIndex), tostring(targetSinClamp), tostring(movimientosSobrantes)))
+		if DIAG_ESC then
+			print(string.format("[ESC] item cantidad=%s desde=%s sinClamp=%s sobranNeg=%s",
+				tostring(cantidad), tostring(closestIndex), tostring(targetSinClamp), tostring(movimientosSobrantes)))
+		end
 
 		local movimientosSobrantesWin = 0
 		if targetSinClamp > #partsConWin then
@@ -2951,8 +2958,10 @@ local function procesarCola(hrp, humanoid, parts)
 		end
 
 		-- ESCUDO: si Mai esta en plataforma 1 y donacion es negativa, consumir escudo
-		print(string.format("[ESC] test INICIO: closest=%s cantidad=%s -> %s",
-			tostring(closestIndex), tostring(cantidad), tostring(closestIndex <= 1 and cantidad < 0)))
+		if DIAG_ESC then
+			print(string.format("[ESC] test INICIO: closest=%s cantidad=%s -> %s",
+				tostring(closestIndex), tostring(cantidad), tostring(closestIndex <= 1 and cantidad < 0)))
+		end
 		if closestIndex <= 1 and cantidad < 0 then
 			Estado.enEscudo = true
 			if Estado.contadorWinMenosLabel then
@@ -3614,7 +3623,9 @@ local function procesarCola(hrp, humanoid, parts)
 					Estado.currentNombreDonante = nombreGanadorChoque
 					choqueNombreRival = ""
 					table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
-					print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
+					if DIAG_ESC then
+						print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
+					end
 
 				elseif resultado > 0 then
 					-- Gano el positivo, sigue en WinPlatform (movimientos ya consumidos)
@@ -4561,8 +4572,10 @@ local function procesarCola(hrp, humanoid, parts)
 							movimientosSobrantesWin = destinoSinAcotar - #partsConWin
 						end
 						targetIndex = math.clamp(destinoSinAcotar, 1, #partsConWin)
-						print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s sobranWin=%s",
-							tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes), tostring(movimientosSobrantesWin)))
+						if DIAG_ESC then
+							print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s sobranWin=%s",
+								tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes), tostring(movimientosSobrantesWin)))
+						end
 						durationPerStep = calcularDuracion(nuevaCantidad)
 						i = closestIndex + nuevoStep
 
@@ -4748,9 +4761,11 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 			end
 			-- Si Mai llego a plataforma 1 y quedan movimientos negativos, pasarlos al escudo
-			print(string.format("[ESC] test LLEGADA: lastReached=%s step=%s sobranNeg=%s -> %s",
-				tostring(Estado.lastReachedIndex), tostring(step), tostring(movimientosSobrantes),
-				tostring(Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0)))
+			if DIAG_ESC then
+				print(string.format("[ESC] test LLEGADA: lastReached=%s step=%s sobranNeg=%s -> %s",
+					tostring(Estado.lastReachedIndex), tostring(step), tostring(movimientosSobrantes),
+					tostring(Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0)))
+			end
 			if Estado.lastReachedIndex <= 1 and step < 0 and movimientosSobrantes > 0 then
 				Estado.enEscudo = true
 				if Estado.contadorWinMenosLabel then
@@ -4848,7 +4863,9 @@ local function procesarCola(hrp, humanoid, parts)
 							Estado.currentNombreDonante = nombreGanadorChoque
 							choqueNombreRival = ""
 							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
-							print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
+							if DIAG_ESC then
+								print(string.format("[ESC] choque re-encola resultado=%s tipo=%s lastReached=%s", tostring(resultado), tostring(tipoGanador), tostring(Estado.lastReachedIndex)))
+							end
 							activarCamara(hrp)
 						end
 						currentMovimientosRestantes = 0
@@ -9665,7 +9682,7 @@ do
 		end
 	end)
 end
-print("[CHECK] 2 - LocalScript cargado hasta el final")
+if DIAG_CARGA then print("[CHECK] 2 - LocalScript cargado hasta el final") end
 
 -- ===================== Rotacion del nombre en vuelo =====================
 -- Un solo bucle en vez de parchear los veintitantos sitios donde se consume

@@ -25,7 +25,7 @@ local RunService = game:GetService("RunService")
 local FOV_NORMAL = 70
 
 -- Registro temporal para depurar. Poner en false para apagarlo.
-local DIAG = true
+local DIAG = false
 
 local Camara = {}
 
