@@ -101,6 +101,20 @@ type Ranura = {
 local RANURA_POR_DEFECTO = "principal"
 local ranuras: { [string]: Ranura } = {}
 
+-- Como se ve una mascota en el log: su nombre y si sigue viva.
+local function comoSeLlama(x: Instance?): string
+	if not x then
+		return "nada"
+	end
+	return x.Name .. (x.Parent and "" or " (MUERTA)")
+end
+
+local function log(texto: string)
+	if Estado.DIAG_COMBO then
+		print("[CB] " .. texto)
+	end
+end
+
 local function ranuraDe(nombre: string?): Ranura
 	local clave = nombre or RANURA_POR_DEFECTO
 	local existente = ranuras[clave]
@@ -401,11 +415,16 @@ function Combo.mostrar(n: number, nombreRanura: string?, modelo: Instance?)
 
 	task.spawn(function()
 		local primera = not vivas(r)
+		log(string.format("mostrar %s x%d modelo=%s %s", r.nombre, n, comoSeLlama(modelo),
+			primera and "(cartel nuevo)" or "(sube el que ya estaba)"))
 		if primera then
 			local parte = esperarParte(r, mia)
 			if not parte or r.generacion ~= mia then
+				log(string.format("  %s NO se pudo colgar: no habia mascota", r.nombre))
 				return
 			end
+			log(string.format("  %s colgado de %s (dentro de %s)", r.nombre, parte.Name,
+				comoSeLlama(parte.Parent)))
 			r.piezas = construir(parte, r)
 		end
 		local p = r.piezas
@@ -435,6 +454,9 @@ end
 -- Baja el cartel con su animacion de salida.
 function Combo.ocultar(nombreRanura: string?)
 	local r = ranuraDe(nombreRanura)
+	if r.piezas or r.numeroActual > 0 then
+		log(string.format("ocultar %s (estaba en x%d)", r.nombre, r.numeroActual))
+	end
 	r.generacion += 1
 	local mia = r.generacion
 	r.persistente = false
@@ -470,6 +492,7 @@ task.spawn(function()
 		for _, r in ranuras do
 			if r.persistente then
 				if not Estado.isMoving then
+					log(string.format("baja %s: Mai dejo de moverse", r.nombre))
 					Combo.ocultar(r.nombre)
 				elseif not vivas(r) then
 					local parte = parteDe(r.modelo or Estado.esferaActual)
@@ -477,6 +500,8 @@ task.spawn(function()
 						parte = parteDeMai()
 					end
 					if parte then
+						log(string.format("revive %s x%d sobre %s (dentro de %s)", r.nombre,
+							r.numeroActual, parte.Name, comoSeLlama(parte.Parent)))
 						local p = construir(parte, r)
 						r.piezas = p
 						aplicar(r, p, r.numeroActual)

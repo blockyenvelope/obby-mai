@@ -40,6 +40,61 @@ do
 	end
 end
 
+-- Precarga de assets. Tambien es opcional: si el modulo no llega, el juego anda
+-- igual, solo que cada asset se baja la primera vez que se usa, que es como
+-- estaba antes. No bloquea nada, corre en segundo plano.
+do
+	local ok, modulo = pcall(function()
+		return require(script.Parent:WaitForChild("Precarga", 10))
+	end)
+	if ok and type(modulo) == "table" and type(modulo.iniciar) == "function" then
+		modulo.iniciar()
+	else
+		warn("[Precarga] modulo no disponible, los assets se bajaran sobre la marcha")
+	end
+end
+
+-- ===================== Pantalla limpia para las cinematicas =====================
+-- Hay donaciones que son peliculas enteras y el HUD encima las ensucia. Esto
+-- apaga todo lo que hay en pantalla menos lo que se quiera dejar, y devuelve la
+-- funcion que lo pone como estaba.
+--
+-- Apaga lo que EXISTE en el momento de llamarla, no lo que venga despues: asi
+-- la pantalla negra, los subtitulos y los carteles que crea la propia animacion
+-- se ven igual, sin tener que ponerlos en ninguna lista.
+local GUIS_QUE_SE_QUEDAN = {
+	WinsGui = true,
+}
+
+local function limpiarPantalla()
+	local apagados = {}
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		for _, gui in ipairs(pg:GetChildren()) do
+			if gui:IsA("ScreenGui") and gui.Enabled and not GUIS_QUE_SE_QUEDAN[gui.Name] then
+				gui.Enabled = false
+				table.insert(apagados, gui)
+			end
+		end
+	end
+	-- Los carteles del mundo tambien salen en camara: el numero de nivel sobre la
+	-- plataforma, los nombres sobre las mascotas, el combo.
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("BillboardGui") and d.Enabled then
+			d.Enabled = false
+			table.insert(apagados, d)
+		end
+	end
+	return function()
+		for _, gui in ipairs(apagados) do
+			-- Puede haberse destruido durante la animacion, y eso esta bien.
+			if gui and gui.Parent then
+				gui.Enabled = true
+			end
+		end
+	end
+end
+
 
 -- Las variables de estado viven ahora en el modulo Estado
 local donacionDioEpica
@@ -392,16 +447,21 @@ local function diagEncolada(etiqueta, cantidad)
 	end
 end
 
-local function acumularEnVuelo(cantidadAbs, nombre)
+-- cuentaCombo en false para las donaciones chicas: se suman al movimiento igual
+-- que las grandes, pero su racha la lleva contarDonacionChica, que recien saca
+-- cartel pasadas las 10.
+local function acumularEnVuelo(cantidadAbs, nombre, cuentaCombo)
 	sumaEnVuelo = sumaEnVuelo + cantidadAbs
 	sumaDireccion = currentDirection
-	comboActual += 1
 	table.insert(tramosEnVuelo, {cantidad = cantidadAbs, nombre = nombre or ""})
 	sumarRestantes(cantidadAbs)
 	-- El cartel de combo va aca y no en cada rama: por esta funcion pasan las
 	-- ocho (las donaciones 3, 4, 8 y 9, cada una por el teclado y por el evento
 	-- del servidor), asi que no queda ningun sitio que se pueda olvidar.
-	Combo.mostrar(comboActual)
+	if cuentaCombo ~= false then
+		comboActual += 1
+		Combo.mostrar(comboActual)
+	end
 	if DIAG_VUELO then
 		print(string.format("[VUELO] ACUMULA +%s de %q -> tramos=%d suma=%d restantes=%d",
 			tostring(cantidadAbs), tostring(nombre), #tramosEnVuelo, sumaEnVuelo, restantesEnVuelo))
@@ -421,27 +481,42 @@ local comboTugGato = 1
 -- Marca que la pelea en curso lleva un combo por lado, para que al terminar se
 -- sepa que hay que pasarle la racha al ganador.
 local comboChoqueActivo = false
-local function sumarPoderTug(lado, cantidad, donante)
+-- cuentaCombo en false para las donaciones chicas: entran a la pelea igual,
+-- pero su racha la lleva contarDonacionChica, que recien muestra cartel pasadas
+-- las 10. Sin esto, un +3 dentro de una pelea sacaria un x2 al instante.
+local function sumarPoderTug(lado, cantidad, donante, cuentaCombo)
 	if lado == "perro" then
 		tugDogPower = tugDogPower + cantidad
 		if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
 		table.insert(tugDogQueue, {donante = donante or "", cantidad = cantidad})
 		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
-		comboTugPerro += 1
-		Combo.mostrar(comboTugPerro, "perro", Estado.mascotaTugPerro)
+		if cuentaCombo ~= false then
+			comboTugPerro += 1
+			Combo.mostrar(comboTugPerro, "perro", Estado.mascotaTugPerro)
+		end
 	else
 		tugCatPower = tugCatPower + cantidad
 		if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
 		table.insert(tugCatQueue, {donante = donante or "", cantidad = cantidad})
 		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
-		comboTugGato += 1
-		Combo.mostrar(comboTugGato, "gato", Estado.mascotaTugGato)
+		if cuentaCombo ~= false then
+			comboTugGato += 1
+			Combo.mostrar(comboTugGato, "gato", Estado.mascotaTugGato)
+		end
 	end
 end
 
 -- Donaciones chicas (1, 2, 6 y 7): no se suman en vuelo, cada una arranca su
 -- propio movimiento, asi que comboActual no las cuenta nunca. Llevan su racha
 -- aparte y el cartel recien sale cuando pasa de COMBO_CHICAS_MINIMO seguidas.
+-- Log de combos. Se prende y apaga desde Estado.DIAG_COMBO, que tambien usa el
+-- modulo Combo, asi que un solo interruptor enciende la historia completa.
+local function logCombo(texto)
+	if Estado.DIAG_COMBO then
+		print("[CB] " .. texto)
+	end
+end
+
 local COMBO_CHICAS_MINIMO = 10
 -- La racha se corta por tiempo, no por "termino el movimiento". Cada +3 son
 -- tres pasos y termina antes de que llegue la siguiente donacion, asi que
@@ -460,7 +535,11 @@ local RANURA_CHICA = {arriba = "chica-arriba", abajo = "chica-abajo"}
 -- se mande desde donde se mande.
 local ACCION_A_DONACION = {pos3 = 1, pos30 = 2, neg3 = 6, neg30 = 7}
 local LADO_CHICA = {[1] = "arriba", [2] = "arriba", [6] = "abajo", [7] = "abajo"}
-local function contarDonacionChica(teclaNum)
+local function contarDonacionChica(teclaNum, etiqueta)
+	logCombo(string.format("llega %s | moviendo=%s dir=%d faltan=%d tipo=%d pelea=%s | racha arriba=%d abajo=%d",
+		tostring(etiqueta or teclaNum), tostring(Estado.isMoving), currentDirection,
+		currentMovimientosRestantes, currentCantidadOriginal, tostring(tugOfWarActivo),
+		comboChicas.arriba, comboChicas.abajo))
 	local lado = LADO_CHICA[teclaNum]
 	if not lado then
 		-- Cualquier otra donacion corta las dos rachas, y baja sus carteles para
@@ -480,15 +559,33 @@ local function contarDonacionChica(teclaNum)
 	comboChicasUltima[lado] = ahora
 	comboChicas[lado] += 1
 	if comboChicas[lado] > COMBO_CHICAS_MINIMO then
-		-- En un choque cada lado tiene su mascota. Fuera de un choque va nil, que
-		-- quiere decir "la que este empujando, o Mai si no hay ninguna".
 		-- Explicito a proposito: con "a and b or c", si b es nil se cuela c, y aca
 		-- b es nil justo cuando no hay pelea. Eso pondria el cartel en el otro lado.
 		local mascota = Estado.mascotaTugGato
+		local otraRanura = RANURA_CHICA.arriba
+		local direccionDelLado = -1
 		if lado == "arriba" then
 			mascota = Estado.mascotaTugPerro
+			otraRanura = RANURA_CHICA.abajo
+			direccionDelLado = 1
 		end
-		Combo.mostrar(comboChicas[lado], RANURA_CHICA[lado], mascota)
+		if mascota then
+			-- Hay pelea: cada lado tiene la suya y los dos carteles conviven, uno
+			-- sobre cada mascota.
+			Combo.mostrar(comboChicas[lado], RANURA_CHICA[lado], mascota)
+		elseif currentDirection == direccionDelLado or currentDirection == 0 then
+			-- Sin pelea hay una sola mascota, la del movimiento en curso, y es de
+			-- este lado. El cartel del otro se baja: si se quedara, se colgaria de
+			-- esta misma mascota y los dos quedarian superpuestos. Ese era el bug de
+			-- ver el combo del gato encima del perro.
+			Combo.ocultar(otraRanura)
+			Combo.mostrar(comboChicas[lado], RANURA_CHICA[lado], nil)
+		else
+			-- El movimiento es del otro lado. Esta racha sigue contando callada y su
+			-- cartel aparece cuando le toque moverse o pelear.
+			logCombo(string.format("chica %s x%d callada: se mueve el otro lado (dir=%d)",
+				lado, comboChicas[lado], currentDirection))
+		end
 	end
 	if DIAG_VUELO then
 		print(string.format("[CHICA] donacion=%s lado=%s racha=%d (el cartel sale desde %d)",
@@ -2383,9 +2480,15 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	local esChoque30 = (math.abs(cantidadRival) == 30)
 	local esChoque80 = (math.abs(cantidadRival) == 80)
 	local esChoque300 = (math.abs(cantidadRival) == 300)
-	-- Los choques de 80 y de 300 pelean con barra: las donaciones que llegan
-	-- entran a la pelea en curso. Los de 3 y 30 resuelven de una.
-	local usaTugOfWar = esChoque300 or esChoque80
+	local esChoque3 = (math.abs(cantidadRival) == 3)
+	-- Los choques de 3, 80 y 300 pelean en vivo: las donaciones que llegan entran
+	-- a la pelea en curso. El de 3 lo hacia al reves, cortaba la pelea y armaba
+	-- otra desde cero con mascota, sonido y reposicionamiento nuevos, y spameando
+	-- donaciones de 3 eso era un tartamudeo. El de 30 todavia resuelve de una.
+	local usaTugOfWar = esChoque300 or esChoque80 or esChoque3
+	-- La barra se ve solo en los grandes. El de 3 usa la misma mecanica por
+	-- dentro, pero sin indicador: son tres movimientos, no hay nada que medir.
+	local muestraBarra = esChoque300 or esChoque80
 
 	-- Limpiar mascotas huerfanas de choques anteriores (excluir la original actual)
 	limpiarMascotasHuerfanas(esferaOriginal, rainbowOriginal)
@@ -2731,17 +2834,22 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	-- otra. Vale para los cuatro tipos de choque, con barra o sin ella; antes
 	-- solo las de 80 y 300 las publicaban y por eso un choque de 3 o de 30
 	-- dejaba a los dos lados compartiendo un unico cartel.
+	local mascotaLadoPerro, mascotaLadoGato
 	if esChoque300 then
-		Estado.mascotaTugPerro, Estado.mascotaTugGato = choqueIggy, choqueBingus
+		mascotaLadoPerro, mascotaLadoGato = choqueIggy, choqueBingus
 	elseif esChoque80 then
-		Estado.mascotaTugPerro, Estado.mascotaTugGato = choquePerro, choqueKitty
+		mascotaLadoPerro, mascotaLadoGato = choquePerro, choqueKitty
 	elseif esChoque30 then
-		Estado.mascotaTugPerro, Estado.mascotaTugGato = choqueBachichas, choqueMinecats
+		mascotaLadoPerro, mascotaLadoGato = choqueBachichas, choqueMinecats
 	elseif stepOriginal > 0 then
-		Estado.mascotaTugPerro, Estado.mascotaTugGato = esferaOriginal, esferaRival
+		mascotaLadoPerro, mascotaLadoGato = esferaOriginal, esferaRival
 	else
-		Estado.mascotaTugPerro, Estado.mascotaTugGato = esferaRival, esferaOriginal
+		mascotaLadoPerro, mascotaLadoGato = esferaRival, esferaOriginal
 	end
+	Estado.mascotaTugPerro, Estado.mascotaTugGato = mascotaLadoPerro, mascotaLadoGato
+	logCombo(string.format("PELEA mascotas perro=%s gato=%s",
+		mascotaLadoPerro and mascotaLadoPerro.Name or "nada",
+		mascotaLadoGato and mascotaLadoGato.Name or "nada"))
 
 	local cantidadMenor = math.min(movRestantesOriginal, movRestantesRival)
 	local durationPerConsume = calcularDuracion(cantidadMenor)
@@ -2749,7 +2857,8 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	local dogPowerInicial = 0
 	local catPowerInicial = 0
 	if usaTugOfWar then
-		durationPerConsume = 0.02
+		-- Una pelea de 3 contra 3 a 0.02 por tic dura 0.06 segundos: no se ve.
+		durationPerConsume = esChoque3 and 0.15 or 0.02
 		dogPowerInicial = stepOriginal > 0 and movRestantesOriginal or movRestantesRival
 		catPowerInicial = stepOriginal > 0 and movRestantesRival or movRestantesOriginal
 		tugDogPower = dogPowerInicial
@@ -2765,6 +2874,9 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 			comboTugPerro, comboTugGato = 1, math.max(comboActual, 1)
 		end
 		comboChoqueActivo = true
+		logCombo(string.format("PELEA arranca tipo=%d perro=%d gato=%d barra=%s | combo perro=%d gato=%d",
+			math.abs(cantidadRival), tugDogPower, tugCatPower, tostring(muestraBarra),
+			comboTugPerro, comboTugGato))
 		-- Abajo el cartel de la caminata: su mascota acaba de morir y los de la
 		-- pelea ocupan ese lugar.
 		Combo.ocultar()
@@ -2774,7 +2886,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		tugCatQueue = {{donante = nombreCatInicial, cantidad = catPowerInicial}}
 		-- El cartel muere con el personaje, asi que se rehace en cada pelea.
 		crearTugOfWarGui()
-		if tugFrame then tugFrame.Visible = true end
+		if tugFrame then tugFrame.Visible = muestraBarra end
 		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
 		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
 		if tugBarraFill then
@@ -2823,8 +2935,12 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 				if lblCat then lblCat.Text = nombreCatActual end
 			end
 		end
-		-- Velocidad basada en maxAlcanzado: arriba de 800 acelera mucho
-		if tugMaxAlcanzado >= 6000 then durationPerConsume = 0.001
+		-- Velocidad basada en maxAlcanzado: arriba de 800 acelera mucho. Abajo de
+		-- 10 es una pelea chica (3 contra 3) y necesita el tic lento, o termina
+		-- antes de que se alcance a ver. Si le cae una donacion grande encima, sube
+		-- de tramo solo y se acelera.
+		if tugMaxAlcanzado <= 10 then durationPerConsume = 0.15
+		elseif tugMaxAlcanzado >= 6000 then durationPerConsume = 0.001
 		elseif tugMaxAlcanzado >= 4000 then durationPerConsume = 0.0015
 		elseif tugMaxAlcanzado >= 2500 then durationPerConsume = 0.002
 		elseif tugMaxAlcanzado >= 1500 then durationPerConsume = 0.003
@@ -2886,6 +3002,11 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 				choqueWindNeg:PivotTo(CFrame.lookAt(medio, maiPos) * CFrame.Angles(math.rad(0), math.rad(0), 0))
 			end
 		else
+			-- El de 3 usa la misma mecanica que los grandes: baja el poder de los
+			-- dos lados y se come las donaciones que van llegando, en vez de cortar.
+			if usaTugOfWar then
+				consumirTug(mascotaLadoPerro, mascotaLadoGato)
+			end
 			-- Actualizar posicion de ambas mascotas (siguen a Mai que esta quieta)
 			actualizarEsfera(esferaOriginal, hrp, stepOriginal)
 			if esferaRival then actualizarEsfera(esferaRival, hrp, stepRival) end
@@ -3197,6 +3318,10 @@ ejecutarChoque = function(...)
 	-- cartel no reaparece hasta la proxima donacion.
 	if comboChoqueActivo then
 		comboChoqueActivo = false
+		logCombo(string.format("PELEA termina resultado=%s gana=%s | combo perro=%d gato=%d",
+			tostring(resultado),
+			resultado > 0 and "perro" or (resultado < 0 and "gato" or "empate"),
+			comboTugPerro, comboTugGato))
 		if resultado > 0 then
 			comboActual = comboTugPerro
 		elseif resultado < 0 then
@@ -3285,7 +3410,11 @@ local function procesarCola(hrp, humanoid, parts)
 
 		local closestIndex = math.clamp(Estado.lastReachedIndex, 1, #partsConWin)
 		local targetIndex = math.clamp(closestIndex + cantidad, 1, #partsConWin)
-		local durationPerStep = calcularDuracion(cantidad)
+		-- El ritmo lo manda el TIPO de donacion, no lo que queda por caminar. Con lo
+		-- que queda, al ganar un choque el sobrante cae en otro tramo de la tabla y
+		-- la caminata cambia de velocidad a mitad de la misma donacion: una tanda de
+		-- +3 camina a 0.15, gana el choque con 23 de sobra y de golpe pasa a 0.08.
+		local durationPerStep = calcularDuracion(currentCantidadOriginal ~= 0 and currentCantidadOriginal or cantidad)
 		local targetSinClamp = closestIndex + cantidad
 		local movimientosSobrantes = 0
 		if targetSinClamp < 1 then
@@ -4920,7 +5049,10 @@ local function procesarCola(hrp, humanoid, parts)
 							print(string.format("[ESC] tras choque: nuevoStep=%s nuevaCantidad=%s sinAcotar=%s target=%s sobranNeg=%s sobranWin=%s",
 								tostring(nuevoStep), tostring(nuevaCantidad), tostring(destinoSinAcotar), tostring(targetIndex), tostring(movimientosSobrantes), tostring(movimientosSobrantesWin)))
 						end
-						durationPerStep = calcularDuracion(nuevaCantidad)
+						-- Por el tipo, no por el sobrante: ver el comentario del mismo
+						-- calculo al empezar el movimiento. currentCantidadOriginal ya
+						-- quedo arriba con el tipo del lado que gano.
+						durationPerStep = calcularDuracion(currentCantidadOriginal ~= 0 and currentCantidadOriginal or nuevaCantidad)
 						i = closestIndex + nuevoStep
 
 						if not esfera then break end
@@ -5482,6 +5614,17 @@ moverNiveles = function(cantidadOrTable: any)
 	sumaEnVuelo = 0
 	sumaDireccion = 0
 	comboActual = 0
+	-- Se acabo la tanda: las rachas de las chicas vuelven a cero y sus carteles
+	-- bajan. Este reinicio estuvo fuera un rato porque antes cada +3 era un
+	-- movimiento aparte y saltaba entre donacion y donacion, dejando la cuenta
+	-- clavada en 1. Ahora que se acumulan, el fin del movimiento es el fin de la
+	-- tanda de verdad, que es justo donde la racha tiene que cortarse.
+	for cual, cuenta in comboChicas do
+		if cuenta > 0 then
+			comboChicas[cual] = 0
+			Combo.ocultar(RANURA_CHICA[cual])
+		end
+	end
 	Estado.esferaActual = nil
 	choqueNombreRival = ""
 	if #Estado.colaEpica > 0 then
@@ -7254,22 +7397,35 @@ end
 
 crearMenuPrincipal()
 -- === FINISH LINE (atravesable) ===
+-- Antes esto clonaba la finish line del mapa y plantaba la copia en el centro de
+-- la plataforma win, ocho studs arriba. Pero la original ya esta puesta donde
+-- tiene que estar, asi que al jugar se veian dos, una encima de la otra: esa era
+-- la "duplica que aparece solo al jugar". No hay nada que clonar.
+--
+-- Lo unico que el clon aportaba era ser atravesable, y eso se le hace a la de
+-- siempre. Al ser un LocalScript el cambio es solo de este cliente, no toca el
+-- modelo guardado.
 do
-	local finishLineModel = esferas:FindFirstChild("FinishLine")
-	if finishLineModel then
-		local clonFinish = finishLineModel:Clone()
-		clonFinish.Name = "FinishLineDecor"
-		for _, desc in ipairs(clonFinish:GetDescendants()) do
+	-- Barrido de las copias que dejaba la version anterior de este bloque.
+	for _, x in ipairs(workspace:GetChildren()) do
+		if x.Name == "FinishLineDecor" then
+			x:Destroy()
+		end
+	end
+
+	local finishLine = esferas:FindFirstChild("FinishLine")
+	if finishLine then
+		if finishLine:IsA("BasePart") then
+			finishLine.CanCollide = false
+			finishLine.Anchored = true
+			finishLine.CanQuery = false
+		end
+		for _, desc in ipairs(finishLine:GetDescendants()) do
 			if desc:IsA("BasePart") then
 				desc.CanCollide = false
 				desc.Anchored = true
 				desc.CanQuery = false
 			end
-		end
-		clonFinish.Parent = workspace
-		local winPlat = workspace:FindFirstChild("WinPlatform")
-		if winPlat then
-			clonFinish:PivotTo(winPlat.CFrame + Vector3.new(0, 8, 0))
 		end
 	end
 end
@@ -7485,6 +7641,8 @@ end
 donacionCheemGod = function(nombreDonante, cantidadWins)
 	if Estado.isMoving then return end
 	Estado.isMoving = true
+	-- Cinematica: fuera el HUD, que solo quede el contador de wins.
+	local devolverPantalla = limpiarPantalla()
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -8014,6 +8172,9 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
 
+	-- Se acabo la cinematica: el HUD vuelve como estaba.
+	devolverPantalla()
+
 	if #Estado.colaEpica > 0 then
 		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
@@ -8058,6 +8219,8 @@ end
 donacionGatoBotas = function(nombreDonante, cantidadWins)
 	if Estado.isMoving then return end
 	Estado.isMoving = true
+	-- Cinematica: fuera el HUD, que solo quede el contador de wins.
+	local devolverPantalla = limpiarPantalla()
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -8070,12 +8233,19 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	humanoid.JumpHeight = 0
 	hrp.Anchored = true
 
-	-- Sonido principal (silbido de Death)
-	local sonidoSilbido = Instance.new("Sound")
-	sonidoSilbido.SoundId = "rbxassetid://INGRESA_ID_AQUI"
-	sonidoSilbido.Volume = Estado.volumenDonacion / 100
-	sonidoSilbido.Parent = workspace
-	sonidoSilbido:Play()
+	-- Sonido principal (silbido de Death). El id quedo sin poner desde siempre:
+	-- "rbxassetid://INGRESA_ID_AQUI" no es un asset, asi que Roblox tiraba un
+	-- error de carga en cada donacion. Mientras este vacio no suena nada y no se
+	-- intenta bajar nada; al pegar el id de verdad empieza a sonar solo.
+	local ID_SILBIDO = ""
+	local sonidoSilbido = nil
+	if ID_SILBIDO ~= "" then
+		sonidoSilbido = Instance.new("Sound")
+		sonidoSilbido.SoundId = ID_SILBIDO
+		sonidoSilbido.Volume = Estado.volumenDonacion / 100
+		sonidoSilbido.Parent = workspace
+		sonidoSilbido:Play()
+	end
 	-- FASE 1: Pantalla a negro PRIMERO, luego mover cámara y revelar lobo
 
 	-- Pantalla negra
@@ -8503,43 +8673,181 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 		end
 	end)
 
-	-- Boots corre desde su plataforma hasta donde está Mai
-	if clonBoots then
-		local posBootsInicial = clonBoots:GetPivot().Position
-		local posBootsFinal = hrp.Position + (hrp.CFrame.LookVector * 3)  -- llega justo frente a Mai
+	-- Boots llega hasta Mai en primera persona: de aca en adelante la camara ES
+	-- Boots. Antes corria en linea recta 2.5 segundos mientras la camara lo
+	-- seguia de atras; ahora salta plataforma por plataforma, sin saltearse
+	-- ninguna, y tarda lo que tenga que tardar.
+	seguirCarrera = false
+	camPersecucionConnection:Disconnect()
 
-		local correrTotal = 2.5  -- duración de la corrida (más lento, dramático)
-		local correrInicio = tick()
+	local GB_ALTURA_OJOS = 3.2       -- a que altura del piso van los ojos
+	local GB_ALTO_SALTO = 4.5        -- cuanto se eleva en el aire cada salto
+	local GB_SEG_SALTO = 0.42        -- lo que dura un salto
+	local GB_SEG_ATERRIZAJE = 0.12   -- el golpe al caer, antes del siguiente
+	local GB_BAJADA = 0.9            -- cuanto se hunde la camara al aterrizar
+	local GB_LADEO = 3.5             -- grados que se inclina la cabeza en el aire
+	local GB_MIRA_ADELANTE = 2       -- a cuantas plataformas mira mientras corre
+	local GB_SEG_ENTRADA = 0.7       -- el paso de camara de afuera a los ojos
+	local GB_SEG_EMPUJON = 0.22      -- la embestida final contra Mai
+	local GB_FRENO = 4               -- a cuantos studs de Mai frena la embestida
+	local GB_SEG_IMPACTO = 0.12      -- el instante clavado en el golpe
+	local GB_MIRADA_ATRAS = 4        -- a cuantos saltos del final mira hacia atras
+	local GB_SEG_MIRADA_ATRAS = 0.9  -- cuanto se queda mirando al lobo
+	local GB_LOBO_DETRAS = 5         -- a cuantas plataformas lo persigue al principio
+	local GB_LOBO_CERCA = 2          -- a cuantas termina pisandole los talones
 
+	local indiceSalida = math.clamp(Estado.lastReachedIndex + 11, 1, #parts)
+	local indiceLlegada = math.clamp(Estado.lastReachedIndex, 1, #parts)
+
+	local function ojosEn(indice)
+		local p = parts[math.clamp(indice, 1, #parts)]
+		return p.Position + Vector3.new(0, GB_ALTURA_OJOS, 0)
+	end
+
+	-- A donde mira en cada tramo: unas plataformas mas adelante mientras haya, y
+	-- a Mai cuando ya no queda ninguna de por medio.
+	local function miraDesde(indice)
+		local objetivo = indice - 1 - GB_MIRA_ADELANTE
+		if objetivo <= indiceLlegada then
+			return hrp.Position + Vector3.new(0, 2, 0)
+		end
+		return ojosEn(objetivo)
+	end
+
+	-- La cabeza gira con retraso en vez de apuntar de golpe. Y nunca se apunta a
+	-- un punto pegado a la camara: CFrame.lookAt revienta si coinciden, asi que
+	-- se guarda la ultima direccion buena y se proyecta hacia adelante.
+	local miraActual = miraDesde(indiceSalida)
+	local ultimaDir = Vector3.new(0, 0, -1)
+	local function mirarDesde(pos, objetivo, ladeoAhora)
+		miraActual = miraActual:Lerp(objetivo, 0.18)
+		local dir = miraActual - pos
+		if dir.Magnitude > 0.5 then
+			ultimaDir = dir.Unit
+		end
+		return CFrame.lookAt(pos, pos + ultimaDir * 12) * CFrame.Angles(0, 0, math.rad(ladeoAhora))
+	end
+
+	-- El lobo persigue SIEMPRE por detras de la camara, y se va acercando. Antes
+	-- apuntaba a una plataforma fija adelante de Mai, que esta justo en el camino
+	-- de los saltos: terminaba parado en medio y se lo cruzaba de frente.
+	-- avance va de 0 a 1 a lo largo del recorrido y es lo que lo acerca.
+	local function avanzarLobo(indiceCamara, avance)
+		if loboCaminando and loboCaminando.Parent then
+			local separacion = GB_LOBO_DETRAS + (GB_LOBO_CERCA - GB_LOBO_DETRAS) * math.clamp(avance, 0, 1)
+			local platObjetivo = parts[math.clamp(math.floor(indiceCamara + separacion + 0.5), 1, #parts)]
+			if platObjetivo then
+				local destino = platObjetivo.Position + Vector3.new(0, 5, 0)
+				local actual = loboCaminando:GetPivot().Position
+				local bamboleo = math.sin(tick() * 5) * 0.3
+				loboCaminando:PivotTo(CFrame.lookAt(actual:Lerp(destino, 0.06) + Vector3.new(0, bamboleo, 0), hrp.Position))
+			end
+		end
+	end
+
+	-- Donde esta el lobo ahora, para poder girar la cabeza y verlo. Sin lobo, se
+	-- mira igual hacia atras, por donde se vino.
+	local function posDelLobo()
+		if loboCaminando and loboCaminando.Parent then
+			return loboCaminando:GetPivot().Position + Vector3.new(0, 2, 0)
+		end
+		return ojosEn(indiceSalida)
+	end
+
+	-- Entrada: la camara se mete en la cabeza de Boots desde donde haya quedado.
+	do
+		local desdeCF = camera.CFrame
+		local inicio = tick()
 		while true do
-			local elapsed = tick() - correrInicio
-			local alpha = math.min(elapsed / correrTotal, 1)
-			-- Easing: empieza rápido (escapando del lobo), llega frenando un poco
-			local eased = 1 - (1 - alpha) * (1 - alpha)
-
-			local posActual = posBootsInicial:Lerp(posBootsFinal, eased)
-			-- Boots mira hacia Mai mientras corre
-			local lookDir = (hrp.Position - posActual)
-			if lookDir.Magnitude > 0.1 then
-				local lookTarget = posActual + lookDir.Unit * 10
-				clonBoots:PivotTo(CFrame.lookAt(posActual, lookTarget) * CFrame.Angles(math.rad(-90), math.rad(180), math.rad(-90)))
-			end
-
-			-- Lobo se acerca MÁS RÁPIDO al fondo (genera tensión)
-			if loboCaminando and loboCaminando.Parent then
-				local indiceLoboObjetivo = math.min(Estado.lastReachedIndex + 8, #parts)  -- objetivo más cercano
-				local platLoboObjetivo = parts[indiceLoboObjetivo]
-				if platLoboObjetivo then
-					local posLoboObjetivo = platLoboObjetivo.Position + Vector3.new(0, 5, 0)
-					local posLoboActual = loboCaminando:GetPivot().Position
-					local nuevaPos = posLoboActual:Lerp(posLoboObjetivo, 0.04)  -- más rápido (era 0.005)
-					local bamboleo = math.sin(tick() * 5) * 0.3  -- bamboleo más activo
-					loboCaminando:PivotTo(CFrame.lookAt(nuevaPos + Vector3.new(0, bamboleo, 0), hrp.Position))
-				end
-			end
-
+			local t = math.min((tick() - inicio) / GB_SEG_ENTRADA, 1)
+			local suave = t * t * (3 - 2 * t)
+			local destino = mirarDesde(ojosEn(indiceSalida), miraDesde(indiceSalida), 0)
+			camera.CFrame = desdeCF:Lerp(destino, suave)
+			avanzarLobo(indiceSalida, 0)
+			if t >= 1 then break end
 			task.wait()
-			if alpha >= 1 then break end
+		end
+	end
+	-- Ya somos Boots: el modelo sobra y ademas taparia la camara.
+	if clonBoots then
+		clonBoots:Destroy()
+		clonBoots = nil
+	end
+
+	-- Un salto por plataforma. Frena en la plataforma ANTERIOR a la de Mai: si
+	-- llegara a la suya, el ultimo salto aterriza encima de ella y la embestida
+	-- sale desde adentro, que es lo que se veia como un traspaso.
+	local totalSaltos = indiceSalida - (indiceLlegada + 1)
+	local saltoActual = 0
+	local ladeo = 1
+	for indice = indiceSalida, indiceLlegada + 2, -1 do
+		saltoActual = saltoActual + 1
+		local avance = (totalSaltos > 0) and (saltoActual / totalSaltos) or 1
+		local miraAtras = ((totalSaltos - saltoActual) == GB_MIRADA_ATRAS)
+		local desde = ojosEn(indice)
+		local hasta = ojosEn(indice - 1)
+		local objetivo = miraDesde(indice)
+		if miraAtras then
+			objetivo = posDelLobo()
+		end
+		local inicio = tick()
+		while true do
+			local t = math.min((tick() - inicio) / GB_SEG_SALTO, 1)
+			-- parabola: cero en los dos extremos y el alto justo en el medio
+			local pos = desde:Lerp(hasta, t) + Vector3.new(0, GB_ALTO_SALTO * 4 * t * (1 - t), 0)
+			camera.CFrame = mirarDesde(pos, miraAtras and posDelLobo() or objetivo, GB_LADEO * ladeo * math.sin(t * math.pi))
+			avanzarLobo(indice, avance)
+			if t >= 1 then break end
+			task.wait()
+		end
+		-- El golpe al aterrizar. Sin esto los saltos se sienten flotando.
+		local inicioAt = tick()
+		while true do
+			local t = math.min((tick() - inicioAt) / GB_SEG_ATERRIZAJE, 1)
+			local pos = hasta - Vector3.new(0, GB_BAJADA * math.sin(t * math.pi), 0)
+			camera.CFrame = mirarDesde(pos, miraAtras and posDelLobo() or objetivo, 0)
+			avanzarLobo(indice - 1, avance)
+			if t >= 1 then break end
+			task.wait()
+		end
+		-- El vistazo hacia atras: se queda quieto mirando como el lobo le gana
+		-- terreno, y recien despues sigue.
+		if miraAtras then
+			local inicioMirada = tick()
+			while true do
+				local t = math.min((tick() - inicioMirada) / GB_SEG_MIRADA_ATRAS, 1)
+				camera.CFrame = mirarDesde(hasta, posDelLobo(), 0)
+				avanzarLobo(indice - 1, avance)
+				if t >= 1 then break end
+				task.wait()
+			end
+		end
+		-- La cabeza se inclina para el otro lado en el salto siguiente, como los pasos.
+		ladeo = -ladeo
+	end
+
+	-- La embestida: se abalanza sobre Mai desde la plataforma de atras y frena a
+	-- GB_FRENO studs, para empujarla y no atravesarla. Despues se clava un
+	-- instante en el golpe, que es lo que lo hace leer como impacto.
+	do
+		local objetivo = hrp.Position + Vector3.new(0, 2, 0)
+		local desde = camera.CFrame.Position
+		local hacia = objetivo
+		local dir = objetivo - desde
+		if dir.Magnitude > GB_FRENO then
+			hacia = objetivo - dir.Unit * GB_FRENO
+		end
+		local inicio = tick()
+		while true do
+			local t = math.min((tick() - inicio) / GB_SEG_EMPUJON, 1)
+			camera.CFrame = mirarDesde(desde:Lerp(hacia, t * t), objetivo, 0)
+			if t >= 1 then break end
+			task.wait()
+		end
+		local inicioImpacto = tick()
+		while tick() - inicioImpacto < GB_SEG_IMPACTO do
+			camera.CFrame = mirarDesde(hacia, objetivo, 0)
+			task.wait()
 		end
 	end
 
@@ -8659,6 +8967,9 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	currentMovimientosRestantes = 0
 
 	-- Procesar cola epica
+	-- Se acabo la cinematica: el HUD vuelve como estaba.
+	devolverPantalla()
+
 	if #Estado.colaEpica > 0 then
 		local siguiente = table.remove(Estado.colaEpica, 1)
 		if siguiente == "win" then
@@ -9073,7 +9384,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 
 	-- La misma cuenta que en las donaciones de verdad, asi se puede probar con
 	-- las teclas. Las que no son chicas mandan 0 y cortan la racha, igual que alla.
-	contarDonacionChica(ACCION_A_DONACION[accion] or 0)
+	contarDonacionChica(ACCION_A_DONACION[accion] or 0, "tecla " .. tostring(accion))
 
 	if DIAG_VUELO then
 		print(string.format("[VUELO] TECLA %s isMoving=%s dir=%s restantes=%s orig=%s tramos=%d tug=%s choque=%s",
@@ -9083,10 +9394,18 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 
 	if accion == "pos3" then
-		if Estado.isMoving then
-			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == -3 then
+		if tugOfWarActivo then
+			sumarPoderTug("perro", 3, nombreDonante, false)
+		elseif Estado.isMoving then
+			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -3 then
 				choqueActivo = true
 				choqueCantidadRival = 3
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 3 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(3, nombreDonante, false)
 			else
 				table.insert(Estado.colaEpica, 3)
 			end
@@ -9094,10 +9413,18 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			moverNiveles(3)
 		end
 	elseif accion == "pos30" then
-		if Estado.isMoving then
+		if tugOfWarActivo then
+			sumarPoderTug("perro", 30, nombreDonante, false)
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
 				choqueCantidadRival = 30
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(30, nombreDonante, false)
 			else
 				table.insert(Estado.colaEpica, 30)
 			end
@@ -9156,10 +9483,18 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		end
 		if Estado.isMoving then table.insert(Estado.colaEpica, {tipo = "win", nombre = nombre}) else donacionWinEpica(nombre) end
 	elseif accion == "neg3" then
-		if Estado.isMoving then
-			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == 3 then
+		if tugOfWarActivo then
+			sumarPoderTug("gato", 3, nombreDonante, false)
+		elseif Estado.isMoving then
+			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 3 then
 				choqueActivo = true
 				choqueCantidadRival = -3
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -3 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(3, nombreDonante, false)
 			else
 				table.insert(Estado.colaEpica, -3)
 			end
@@ -9167,10 +9502,18 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			moverNiveles(-3)
 		end
 	elseif accion == "neg30" then
-		if Estado.isMoving then
+		if tugOfWarActivo then
+			sumarPoderTug("gato", 30, nombreDonante, false)
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
 				choqueCantidadRival = -30
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(30, nombreDonante, false)
 			else
 				table.insert(Estado.colaEpica, -30)
 			end
@@ -9299,13 +9642,9 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 			tostring(currentMovimientosRestantes), tostring(currentCantidadOriginal), #tramosEnVuelo,
 			tostring(tugOfWarActivo), tostring(choqueActivo)))
 	end
-	-- Cola visual
-	if _G.agregarColaVisual then
-		_G.agregarColaVisual(teclaNum, nombre)
-	end
 	-- Va aca arriba a proposito: cuenta la donacion antes de cualquier rama, asi
 	-- la racha no depende de que Mai este quieta, caminando, en conteo o peleando.
-	contarDonacionChica(teclaNum)
+	contarDonacionChica(teclaNum, "donacion " .. tostring(teclaNum))
 	-- Si Mai está en conteo final O en cooldown post-win, encolar para procesar después del teleport
 	if Estado.enConteoFinal or Estado.winCooldown then
 		if teclaNum == 3 then
@@ -9541,11 +9880,19 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 			task.spawn(function() donacionQuitarWin(nombre, 30) end)
 		end
 	elseif teclaNum == 1 then
-		if Estado.isMoving then
-			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == -3 then
+		if tugOfWarActivo then
+			sumarPoderTug("perro", 3, nombre, false)
+		elseif Estado.isMoving then
+			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -3 then
 				choqueActivo = true
 				choqueCantidadRival = 3
 				choqueNombreRival = nombre
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 3 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(3, nombre, false)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 3, nombre = nombre})
 			end
@@ -9555,11 +9902,19 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 2 then
-		if Estado.isMoving then
+		if tugOfWarActivo then
+			sumarPoderTug("perro", 30, nombre, false)
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 then
 				choqueActivo = true
 				choqueCantidadRival = 30
 				choqueNombreRival = nombre
+			elseif currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(30, nombre, false)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 30, nombre = nombre})
 			end
@@ -9569,11 +9924,19 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 6 then
-		if Estado.isMoving then
-			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == 3 then
+		if tugOfWarActivo then
+			sumarPoderTug("gato", 3, nombre, false)
+		elseif Estado.isMoving then
+			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 3 then
 				choqueActivo = true
 				choqueCantidadRival = -3
 				choqueNombreRival = nombre
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -3 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(3, nombre, false)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -3, nombre = nombre})
 			end
@@ -9583,11 +9946,19 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 7 then
-		if Estado.isMoving then
+		if tugOfWarActivo then
+			sumarPoderTug("gato", 30, nombre, false)
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 30 then
 				choqueActivo = true
 				choqueCantidadRival = -30
 				choqueNombreRival = nombre
+			elseif currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -30 and #tramosEnVuelo > 0 then
+				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
+				-- de esperar turno en la cola. Sin esto el choque solo veia los pocos
+				-- movimientos del que estaba corriendo, y veinte donaciones acumuladas
+				-- perdian contra una sola del otro lado.
+				acumularEnVuelo(30, nombre, false)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -30, nombre = nombre})
 			end
@@ -9623,392 +9994,6 @@ ImagenPlatEvent.OnClientEvent:Connect(function(plataforma, imagen)
 	end
 end)
 
--- === COLA VISUAL DE DONACIONES (lado izquierdo) ===
-do
-	local mapeoDonaciones = {
-		[1] = {imagen = "rbxassetid://100549755903436", label = "+3", color = Color3.fromRGB(80, 45, 55)},
-		[2] = {imagen = "", label = "+30", color = Color3.fromRGB(80, 45, 55)},
-		[3] = {imagen = "rbxassetid://134952585226393", label = "+80", color = Color3.fromRGB(80, 45, 55)},
-		[4] = {imagen = "rbxassetid://128481482662550", label = "+300", color = Color3.fromRGB(80, 45, 55)},
-		[5] = {imagen = "", label = "WIN", color = Color3.fromRGB(255, 215, 0)},
-		[6] = {imagen = "", label = "-3", color = Color3.fromRGB(45, 55, 80)},
-		[7] = {imagen = "", label = "-30", color = Color3.fromRGB(45, 55, 80)},
-		[8] = {imagen = "rbxassetid://97734759183852", label = "-80", color = Color3.fromRGB(45, 55, 80)},
-		[9] = {imagen = "rbxassetid://136828306704086", label = "-300", color = Color3.fromRGB(45, 55, 80)},
-		[0] = {imagen = "", label = "-1W", color = Color3.fromRGB(150, 50, 50)},
-		[10] = {imagen = "", label = "RULETA", color = Color3.fromRGB(150, 100, 200)},
-		[11] = {imagen = "", label = "+4W", color = Color3.fromRGB(255, 215, 0)},
-		[12] = {imagen = "", label = "+10W", color = Color3.fromRGB(255, 215, 0)},
-		[13] = {imagen = "", label = "+30W", color = Color3.fromRGB(255, 215, 0)},
-		[14] = {imagen = "", label = "-4W", color = Color3.fromRGB(150, 50, 50)},
-		[15] = {imagen = "", label = "-10W", color = Color3.fromRGB(150, 50, 50)},
-		[16] = {imagen = "", label = "-30W", color = Color3.fromRGB(150, 50, 50)},
-		[17] = {imagen = "", label = "-4W", color = Color3.fromRGB(150, 50, 50)},
-		[18] = {imagen = "", label = "-10W", color = Color3.fromRGB(150, 50, 50)},
-		[19] = {imagen = "", label = "-30W", color = Color3.fromRGB(150, 50, 50)},
-	}
-
-	local MAX_VISIBLES = 15
-	local donacionesCola = {}
-	local idCounter = 0
-	local minimizado = false
-
-	local colaGui = Instance.new("ScreenGui")
-	colaGui.Name = "ColaDonacionesGui"
-	colaGui.ResetOnSpawn = false
-	colaGui.Parent = player.PlayerGui
-
-	local contenedor = Instance.new("Frame")
-	contenedor.Name = "ContenedorCola"
-	contenedor.Size = UDim2.new(0, 230, 0, 540)
-	contenedor.Position = UDim2.new(0, 20, 0.5, -270)
-	contenedor.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-	contenedor.BackgroundTransparency = 0.4
-	contenedor.BorderSizePixel = 0
-	contenedor.Parent = colaGui
-
-	local borde = Instance.new("UICorner")
-	borde.CornerRadius = UDim.new(0, 8)
-	borde.Parent = contenedor
-
-	local header = Instance.new("Frame")
-	header.Size = UDim2.new(1, 0, 0, 28)
-	header.Position = UDim2.new(0, 0, 0, 0)
-	header.BackgroundTransparency = 1
-	header.Parent = contenedor
-
-	local titulo = Instance.new("TextLabel")
-	titulo.Size = UDim2.new(1, -28, 1, 0)
-	titulo.Position = UDim2.new(0, 4, 0, 0)
-	titulo.BackgroundTransparency = 1
-	titulo.TextColor3 = Color3.fromRGB(255, 255, 255)
-	titulo.TextStrokeTransparency = 0
-	titulo.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	titulo.TextScaled = true
-	titulo.Font = Enum.Font.GothamBold
-	titulo.Text = "COLA"
-	titulo.Parent = header
-
-	local btnMinimizar = Instance.new("TextButton")
-	btnMinimizar.Size = UDim2.new(0, 22, 0, 22)
-	btnMinimizar.Position = UDim2.new(1, -25, 0, 3)
-	btnMinimizar.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-	btnMinimizar.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btnMinimizar.TextScaled = true
-	btnMinimizar.Font = Enum.Font.GothamBold
-	btnMinimizar.Text = "−"
-	btnMinimizar.BorderSizePixel = 0
-	btnMinimizar.Parent = header
-
-	local bordeMinBtn = Instance.new("UICorner")
-	bordeMinBtn.CornerRadius = UDim.new(0, 4)
-	bordeMinBtn.Parent = btnMinimizar
-
-	local listaFrame = Instance.new("Frame")
-	listaFrame.Size = UDim2.new(1, -10, 1, -35)
-	listaFrame.Position = UDim2.new(0, 5, 0, 30)
-	listaFrame.BackgroundTransparency = 1
-	listaFrame.Parent = contenedor
-
-	local layout = Instance.new("UIListLayout")
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 3)
-	layout.Parent = listaFrame
-
-	btnMinimizar.MouseButton1Click:Connect(function()
-		minimizado = not minimizado
-		if minimizado then
-			contenedor.Size = UDim2.new(0, 230, 0, 28)
-			listaFrame.Visible = false
-			btnMinimizar.Text = "+"
-		else
-			contenedor.Size = UDim2.new(0, 230, 0, 540)
-			listaFrame.Visible = true
-			btnMinimizar.Text = "−"
-		end
-	end)
-
-	local function crearEntrada(item)
-		local mapeo = mapeoDonaciones[item.teclaNum] or {imagen = "", label = "?", color = Color3.fromRGB(80, 80, 80)}
-
-		local frame = Instance.new("Frame")
-		frame.Size = UDim2.new(1, 0, 0, 32)
-		frame.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
-		frame.BackgroundTransparency = 0.2
-		frame.BorderSizePixel = 0
-		frame.LayoutOrder = item.id
-		frame.Parent = listaFrame
-
-		local bordeFrame = Instance.new("UICorner")
-		bordeFrame.CornerRadius = UDim.new(0, 5)
-		bordeFrame.Parent = frame
-
-		-- Icono de la donacion, si tiene
-		local offsetNombre = 6
-		if mapeo.imagen ~= "" then
-			local img = Instance.new("ImageLabel")
-			img.Size = UDim2.new(0, 26, 0, 26)
-			img.Position = UDim2.new(0, 3, 0.5, -13)
-			img.BackgroundTransparency = 1
-			img.Image = mapeo.imagen
-			img.ScaleType = Enum.ScaleType.Fit
-			img.Parent = frame
-			offsetNombre = 32
-		end
-
-		local function nuevaEtiqueta(nombreInstancia, posicion, tamano, alineacion)
-			local lbl = Instance.new("TextLabel")
-			lbl.Name = nombreInstancia
-			lbl.Position = posicion
-			lbl.Size = tamano
-			lbl.BackgroundTransparency = 1
-			lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-			lbl.TextStrokeTransparency = 0
-			lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-			lbl.Font = Enum.Font.GothamBold
-			lbl.TextXAlignment = alineacion
-			lbl.Parent = frame
-			return lbl
-		end
-
-		-- Nombre del donante. Sin TextScaled para poder truncar nombres largos.
-		local lblNombre = nuevaEtiqueta(
-			"Nombre",
-			UDim2.new(0, offsetNombre, 0, 4),
-			UDim2.new(1, -(offsetNombre + 96), 1, -8),
-			Enum.TextXAlignment.Left
-		)
-		lblNombre.TextSize = 14
-		lblNombre.TextTruncate = Enum.TextTruncate.AtEnd
-		lblNombre.Text = item.nombre ~= "" and item.nombre or "anon"
-
-		-- Que donacion fue, en palabras (+3, WIN, RULETA...)
-		local lblEtiqueta = nuevaEtiqueta(
-			"Etiqueta",
-			UDim2.new(1, -94, 0, 4),
-			UDim2.new(0, 44, 1, -8),
-			Enum.TextXAlignment.Center
-		)
-		lblEtiqueta.TextScaled = true
-		lblEtiqueta.Text = mapeo.label
-
-		-- El numero crudo que manda el servidor
-		local lblNumero = nuevaEtiqueta(
-			"Numero",
-			UDim2.new(1, -48, 0, 4),
-			UDim2.new(0, 22, 1, -8),
-			Enum.TextXAlignment.Center
-		)
-		lblNumero.TextScaled = true
-		lblNumero.TextColor3 = Color3.fromRGB(210, 210, 210)
-		lblNumero.Text = "#" .. tostring(item.teclaNum)
-
-		-- Cuantas mando: solo se ve cuando hay mas de una agrupada
-		local lblCantidad = nuevaEtiqueta(
-			"Cantidad",
-			UDim2.new(1, -24, 0, 4),
-			UDim2.new(0, 22, 1, -8),
-			Enum.TextXAlignment.Center
-		)
-		lblCantidad.TextScaled = true
-		lblCantidad.TextColor3 = Color3.fromRGB(255, 255, 160)
-		lblCantidad.Text = "x" .. tostring(item.cantidad)
-		lblCantidad.Visible = item.cantidad > 1
-
-		item.lblCantidad = lblCantidad
-
-		return frame
-	end
-
-	-- Refresca el contador cuando se agrupa una donacion nueva en una fila existente.
-	local function actualizarEntrada(item)
-		if item.lblCantidad and item.lblCantidad.Parent then
-			item.lblCantidad.Text = "x" .. tostring(item.cantidad)
-			item.lblCantidad.Visible = item.cantidad > 1
-		end
-	end
-
-	local function actualizarColorEntrada(item)
-		if not item.frame or not item.frame.Parent then return end
-		if item.estado == "esperando" then
-			item.frame.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
-		elseif item.estado == "procesando" then
-			item.frame.BackgroundColor3 = Color3.fromRGB(255, 230, 50)
-		elseif item.estado == "mostrada" then
-			item.frame.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
-		elseif item.estado == "fallida" then
-			item.frame.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
-		end
-	end
-
-	local function eliminarEntrada(item, delaySegundos)
-		task.delay(delaySegundos, function()
-			if item.frame and item.frame.Parent then
-				item.frame:Destroy()
-			end
-			for j, it in ipairs(donacionesCola) do
-				if it.id == item.id then
-					table.remove(donacionesCola, j)
-					break
-				end
-			end
-		end)
-	end
-
-	function _G.agregarColaVisual(teclaNum, nombre)
-		nombre = nombre or ""
-
-		-- Agrupar: si la ultima fila es de la misma persona, con la misma donacion,
-		-- y todavia no empieza a procesarse, se suma ahi en vez de abrir otra fila.
-		local ultimo = donacionesCola[#donacionesCola]
-		if ultimo and ultimo.estado == "esperando"
-			and ultimo.teclaNum == teclaNum and ultimo.nombre == nombre then
-			ultimo.cantidad = ultimo.cantidad + 1
-			ultimo.restantes = ultimo.restantes + 1
-			ultimo.timestamp = tick()
-			actualizarEntrada(ultimo)
-			return ultimo.id
-		end
-
-		idCounter = idCounter + 1
-		local item = {
-			id = idCounter,
-			teclaNum = teclaNum,
-			nombre = nombre,
-			cantidad = 1,
-			restantes = 1,
-			estado = "esperando",
-			timestamp = tick(),
-			frame = nil,
-		}
-		item.frame = crearEntrada(item)
-		table.insert(donacionesCola, item)
-
-		while #donacionesCola > MAX_VISIBLES do
-			local viejo = table.remove(donacionesCola, 1)
-			if viejo.frame then viejo.frame:Destroy() end
-		end
-
-		return item.id
-	end
-
-	local function marcarSiguienteComoMostrada()
-		for _, item in ipairs(donacionesCola) do
-			if item.estado == "esperando" or item.estado == "procesando" then
-				item.restantes = item.restantes - 1
-				if item.restantes > 0 then
-					-- La fila agrupa varias donaciones y aun quedan por mostrar.
-					item.estado = "procesando"
-					actualizarColorEntrada(item)
-					return true
-				end
-				item.estado = "mostrada"
-				actualizarColorEntrada(item)
-				eliminarEntrada(item, 5)
-				return true
-			end
-		end
-		return false
-	end
-
-	local lastReachedAnterior = Estado.lastReachedIndex
-	local isMovingAnterior = false
-	local timestampInicioMovimiento = 0
-
-	task.spawn(function()
-		while true do
-			task.wait(0.1)
-
-			if not isMovingAnterior and Estado.isMoving then
-				timestampInicioMovimiento = tick()
-				for _, item in ipairs(donacionesCola) do
-					if item.estado == "esperando" then
-						item.estado = "procesando"
-						actualizarColorEntrada(item)
-						break
-					end
-				end
-			end
-
-			if Estado.isMoving and Estado.lastReachedIndex ~= lastReachedAnterior then
-				if (tick() - timestampInicioMovimiento) > 0.5 then
-					marcarSiguienteComoMostrada()
-					timestampInicioMovimiento = tick()
-					for _, item in ipairs(donacionesCola) do
-						if item.estado == "esperando" then
-							item.estado = "procesando"
-							actualizarColorEntrada(item)
-							break
-						end
-					end
-				end
-			end
-
-			if isMovingAnterior and not Estado.isMoving then
-				marcarSiguienteComoMostrada()
-				task.wait(0.3)
-				for _, item in ipairs(donacionesCola) do
-					if item.estado == "procesando" then
-						item.restantes = 0
-						item.estado = "mostrada"
-						actualizarColorEntrada(item)
-						eliminarEntrada(item, 5)
-					end
-				end
-			end
-
-			lastReachedAnterior = Estado.lastReachedIndex
-			isMovingAnterior = Estado.isMoving
-		end
-	end)
-
-	task.spawn(function()
-		while true do
-			task.wait(2)
-			local procesando = 0
-			local esperando = 0
-			local ahora = tick()
-			for _, item in ipairs(donacionesCola) do
-				if item.estado == "procesando" then procesando = procesando + 1 end
-				if item.estado == "esperando" then esperando = esperando + 1 end
-			end
-			if procesando >= 1 and esperando >= 5 then
-				for _, item in ipairs(donacionesCola) do
-					if item.estado == "esperando" and (ahora - item.timestamp) > 30 then
-						item.estado = "fallida"
-						actualizarColorEntrada(item)
-						eliminarEntrada(item, 8)
-					end
-				end
-			end
-		end
-	end)
-
-	local dragging = false
-	local dragOffset = Vector2.new(0, 0)
-
-	header.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			local mousePos = input.Position
-			local framePos = contenedor.AbsolutePosition
-			dragOffset = Vector2.new(mousePos.X - framePos.X, mousePos.Y - framePos.Y)
-		end
-	end)
-
-	header.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local mousePos = input.Position
-			contenedor.Position = UDim2.new(0, mousePos.X - dragOffset.X, 0, mousePos.Y - dragOffset.Y)
-		end
-	end)
-end
 if DIAG_CARGA then print("[CHECK] 2 - LocalScript cargado hasta el final") end
 
 -- ===================== Rotacion del nombre en vuelo =====================
