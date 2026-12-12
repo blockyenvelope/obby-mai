@@ -1188,11 +1188,11 @@ local function iniciarConteoFinal()
 					elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 						task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 					elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-						task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+						task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 					elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-						task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+						task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 					elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-						task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+						task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 					elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 						task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 					elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -1609,11 +1609,11 @@ donacionWinEpica = function(nombreWin)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -2030,11 +2030,11 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -2294,11 +2294,11 @@ donacionDioEpica = function()
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -5652,11 +5652,11 @@ moverNiveles = function(cantidadOrTable: any)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -8200,11 +8200,11 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -9007,11 +9007,11 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar" then
 			task.spawn(function() donacionQuitarWin(siguiente.nombre, 1) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar4" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 4) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar10" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 10) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "quitar30" then
-			task.spawn(function() donacionQuitarWin(siguiente.nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(siguiente.nombre, 30) end)
 		elseif type(siguiente) == "table" and siguiente.tipo == "ruleta" then
 			task.spawn(function() ejecutarRuleta(siguiente.nombre) end)
 		elseif type(siguiente) == "table" and siguiente.cantidad then
@@ -9838,7 +9838,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar4", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(nombre, 4) end)
 		end
 
 	elseif teclaNum == 15 then
@@ -9846,7 +9846,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar10", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(nombre, 10) end)
 		end
 
 	elseif teclaNum == 16 then
@@ -9854,14 +9854,14 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar30", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(nombre, 30) end)
 		end
 	elseif teclaNum == 17 then
 		descontarWinsInmediato(4)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar4", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 4) end)
+			task.spawn(function() donacionGatoBotas(nombre, 4) end)
 		end
 
 	elseif teclaNum == 18 then
@@ -9869,7 +9869,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar10", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 10) end)
+			task.spawn(function() donacionGatoBotas(nombre, 10) end)
 		end
 
 	elseif teclaNum == 19 then
@@ -9877,7 +9877,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if Estado.isMoving then
 			table.insert(Estado.colaEpica, {tipo = "quitar30", nombre = nombre})
 		else
-			task.spawn(function() donacionQuitarWin(nombre, 30) end)
+			task.spawn(function() donacionGatoBotas(nombre, 30) end)
 		end
 	elseif teclaNum == 1 then
 		if tugOfWarActivo then

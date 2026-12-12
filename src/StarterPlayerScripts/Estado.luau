@@ -34,7 +34,7 @@ Estado.mascotaTugGato = nil
 
 -- Interruptor del log de combos. Lo leen el LocalScript y el modulo Combo, asi
 -- que con cambiarlo aca se prenden o apagan los dos a la vez.
-Estado.DIAG_COMBO = true
+Estado.DIAG_COMBO = false
 
 -- ===================== Wins =====================
 
