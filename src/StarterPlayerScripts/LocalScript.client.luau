@@ -1289,6 +1289,31 @@ donacionWinEpica = function(nombreWin)
 	end
 end
 
+-- ===================== Donacion 0: Gnarpy =====================
+-- Antes aparecia al frente de la camara y se iba derecho hacia Mai. Ahora,
+-- entre esas dos cosas, se aleja y cruza la pantalla en diagonal dos veces
+-- dibujando una X, y al quedar al centro sale el cartel de humillacion.
+-- La camara no se mueve, asi que la X se calcula relativa a ella.
+local GNARPY_DISTANCIA = 12      -- a cuantos studs de la camara cruza la X
+local GNARPY_SEG_TRAZO = 0.5     -- segundos de cada diagonal de la primera X
+local GNARPY_SEG_SALTO = 0.26    -- segundos del salto entre una diagonal y la otra
+local GNARPY_SEG_ACERCARSE = 0.45 -- lo que tarda en alejarse del frente a la primera X
+local GNARPY_SEG_GIRO = 0.22     -- lo que tarda en volver a mirar a la camara al final
+-- Cada entrada es una X. El centro y el radio van en fracciones de pantalla:
+-- 0,0 es el medio y 1 es el borde de la pantalla. Un radio mayor que 1 hace que
+-- la X se pase del borde, o sea que el gato entre y salga de cuadro; menor que 1
+-- la mantiene dentro. La primera cruza la pantalla entera y las siguientes son
+-- chicas y en otros lugares. Agrega, quita o mueve filas libremente.
+local GNARPY_EQUIS = {
+	{ cx = 0,     cy = 0,     radio = 2 },
+	{ cx = -0.5,  cy = 0.35,  radio = 2 },
+	{ cx = 0.5,   cy = -0.35, radio = 2 },
+	{ cx = -0.35, cy = -0.4,  radio = 2 },
+}
+-- Cada X tarda esta fraccion de la anterior: menos de 1 es ir acelerando.
+-- Mas bajo acelera mas fuerte: arranca lento y termina igual de rapido que antes.
+local GNARPY_ACELERACION = 0.62
+
 -- Donacion epica de quitar Win (Gnarpy) - cantidad variable: 1/4/10/30
 donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	if Estado.isMoving then return end
@@ -1347,6 +1372,87 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 		task.wait(1.5)
 
 		local orientacionFija = CFrame.new(posFrente, lookHaciaCamara) - posFrente
+
+		-- Punto de la pantalla en coordenadas de la camara congelada: fx y fy van
+		-- de -1 a 1, donde -1 es el borde izquierdo o el de abajo. Pasarse de 1
+		-- queda fuera de cuadro, que es como el gato entra y sale de la pantalla.
+		local mitadAlto = math.tan(math.rad(camera.FieldOfView / 2)) * GNARPY_DISTANCIA
+		local aspecto = camera.ViewportSize.X / math.max(1, camera.ViewportSize.Y)
+		local mitadAncho = mitadAlto * aspecto
+		local function puntoPantalla(fx, fy)
+			return (camaraFijaCFrame * CFrame.new(
+				fx * mitadAncho,
+				fy * mitadAlto,
+				-GNARPY_DISTANCIA)).Position
+		end
+
+		-- Vuela mirando hacia donde va: la cara apunta en la direccion del
+		-- movimiento, asi se ve de frente cuando cruza en diagonal y no de perfil.
+		local function volarEntre(desde, hasta, duracion)
+			local direccion = hasta - desde
+			local puedeOrientar = direccion.Magnitude > 0.01
+			local inicio = tick()
+			while true do
+				local alpha = math.min((tick() - inicio) / duracion, 1)
+				local pos = desde:Lerp(hasta, alpha)
+				if puedeOrientar then
+					clonGnarpy:PivotTo(CFrame.lookAt(pos, pos + direccion))
+				else
+					clonGnarpy:PivotTo(orientacionFija + pos)
+				end
+				camera.CFrame = camaraFijaCFrame
+				task.wait()
+				if alpha >= 1 then break end
+			end
+		end
+
+		-- Al terminar la X vuelve a dar la cara a la camara, para el cartel.
+		local function mirarCamara(duracion)
+			local desde = clonGnarpy:GetPivot()
+			local hasta = CFrame.new(desde.Position, camaraFijaCFrame.Position)
+			local inicio = tick()
+			while true do
+				local alpha = math.min((tick() - inicio) / duracion, 1)
+				clonGnarpy:PivotTo(desde:Lerp(hasta, alpha))
+				camera.CFrame = camaraFijaCFrame
+				task.wait()
+				if alpha >= 1 then break end
+			end
+		end
+
+		-- Traza una X centrada en (cx, cy): diagonal, salto por el costado, la
+		-- otra diagonal. Devuelve donde quedo, para encadenar la siguiente.
+		local function trazarEquis(cx, cy, radio, segTrazo, segSalto, desde, segLlegada)
+			local arribaIzq = puntoPantalla(cx - radio, cy + radio)
+			local abajoDer = puntoPantalla(cx + radio, cy - radio)
+			local arribaDer = puntoPantalla(cx + radio, cy + radio)
+			local abajoIzq = puntoPantalla(cx - radio, cy - radio)
+			volarEntre(desde, arribaIzq, segLlegada)
+			volarEntre(arribaIzq, abajoDer, segTrazo)
+			volarEntre(abajoDer, arribaDer, segSalto)
+			volarEntre(arribaDer, abajoIzq, segTrazo)
+			return abajoIzq
+		end
+
+		local centroPantalla = puntoPantalla(0, 0)
+
+		-- Una X por fila de la tabla, cada una mas rapida que la anterior.
+		local donde = posFrente
+		local segTrazo = GNARPY_SEG_TRAZO
+		local segSalto = GNARPY_SEG_SALTO
+		for indice, equis in GNARPY_EQUIS do
+			-- A la primera llega despacio, alejandose del frente de la camara; a las
+			-- demas salta con el ritmo que lleve en ese momento.
+			local segLlegada = indice == 1 and GNARPY_SEG_ACERCARSE or segSalto
+			donde = trazarEquis(equis.cx, equis.cy, equis.radio, segTrazo, segSalto, donde, segLlegada)
+			segTrazo = segTrazo * GNARPY_ACELERACION
+			segSalto = segSalto * GNARPY_ACELERACION
+		end
+		volarEntre(donde, centroPantalla, 0.4)
+		mirarCamara(GNARPY_SEG_GIRO)
+
+		-- Desde aca sigue lo que ya habia: se va hacia Mai y se la lleva al inicio.
+		local posPartida = clonGnarpy:GetPivot().Position
 		local posEncimaMai = hrp.Position + Vector3.new(0, 8, 0)
 		local alejarTotal = 2
 		local alejarInicio = tick()
@@ -1354,7 +1460,7 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 			local elapsed = tick() - alejarInicio
 			local alpha = math.min(elapsed / alejarTotal, 1)
 			local eased = alpha * alpha
-			local posActual = posFrente:Lerp(posEncimaMai, eased)
+			local posActual = posPartida:Lerp(posEncimaMai, eased)
 			clonGnarpy:PivotTo(orientacionFija + posActual)
 			camera.CFrame = camaraFijaCFrame
 			task.wait()
