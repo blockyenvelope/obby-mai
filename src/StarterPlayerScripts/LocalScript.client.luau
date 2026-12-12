@@ -4,6 +4,7 @@
 local DIAG_CARGA = false  -- [CHECK] el LocalScript arranco y termino de cargar
 local DIAG_VUELO = false  -- [VUELO] donaciones acumuladas, rotacion de nombre y combo
 local DIAG_ESC = false    -- [ESC] escudo, sobrantes y resultado de los choques
+local DIAG_GORDITO = false -- [GORDO] la donacion 5: el gordito y los que lo engordan
 
 if DIAG_CARGA then print("[CHECK] 1 - arranca el LocalScript") end
 -- Servicios
@@ -1024,6 +1025,26 @@ local function iniciarConteoFinal()
 	end)
 end
 
+-- ===== Donacion 5: el gordito sube chico y lo engordan desde los costados =====
+local GORDITO_ESC_INICIAL = 0.4     -- tamano con el que aparece (1 = el de siempre)
+local GORDITO_ESC_VOLADOR = 0.2     -- tamano de los que llegan volando
+local GORDITO_SUBIDA = 7             -- segundos que tarda en subir hasta arriba
+local GORDITO_INICIO = 3             -- a los cuantos segundos sale el primer volador
+local GORDITO_ENTRE = 0.5            -- separacion entre un volador y el siguiente
+local GORDITO_SEG_VUELO = 1.4        -- lo que tarda cada volador en llegar
+local GORDITO_SEG_CRECER = 0.3       -- lo que tarda el grande en crecer cada mordida
+local GORDITO_PAUSA_FINAL = 0.5      -- cuanto se queda arriba ya completo
+local GORDITO_GIRO_BASE = 0          -- grados: si los voladores vuelan de espaldas, poner 180
+-- de que borde entra cada uno. fx: -1 izquierda, 1 derecha. fy: 0 el centro, 1 el borde de arriba
+local GORDITO_ENTRADAS = {
+	{ fx = -1, fy =  0.45 },
+	{ fx =  1, fy = -0.30 },
+	{ fx = -1, fy = -0.50 },
+	{ fx =  1, fy =  0.55 },
+	{ fx = -1, fy =  0.05 },
+	{ fx =  1, fy =  0.25 },
+}
+
 -- Donacion epica de Win
 donacionWinEpica = function(nombreWin)
 	if Estado.isMoving then return end
@@ -1059,42 +1080,168 @@ donacionWinEpica = function(nombreWin)
 	end
 	local gorditoGrande = rs:FindFirstChild("GorditoGrande")
 	local clonGrande = nil
+	if DIAG_GORDITO then
+		warn(string.format("[GORDO] arranca. encontrado=%s clase=%s",
+			tostring(gorditoGrande ~= nil), gorditoGrande and gorditoGrande.ClassName or "-"))
+	end
 	if gorditoGrande then
-		clonGrande = gorditoGrande:Clone()
-		clonGrande.Name = "GorditoGrandeEpico"
-		for _, desc in ipairs(clonGrande:GetDescendants()) do
-			if desc:IsA("JointInstance") then
-				desc:Destroy()
-			elseif desc:IsA("Script") or desc:IsA("LocalScript") then
-				desc.Enabled = false
-			elseif desc:IsA("BasePart") then
-				desc.Anchored = true
-				desc.CanCollide = false
-				desc.CastShadow = false
+		-- un clon limpio del gordito: sin juntas, sin scripts y sin colision
+		-- OJO: el ScaleTo va despues de meterlo al workspace. Un modelo sin padre no
+		-- sabe calcular su pivote, asi que escalarlo antes lo manda a cualquier lado.
+		local function prepararGordito(nombre)
+			local clon = gorditoGrande:Clone()
+			clon.Name = nombre
+			for _, desc in ipairs(clon:GetDescendants()) do
+				if desc:IsA("JointInstance") then
+					desc:Destroy()
+				elseif desc:IsA("Script") or desc:IsA("LocalScript") then
+					desc.Enabled = false
+				elseif desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+					desc.CastShadow = false
+				end
 			end
+			return clon
 		end
+
+		clonGrande = prepararGordito("GorditoGrandeEpico")
 		clonGrande.Parent = workspace
+		-- OJO: el modelo ya viene con una escala propia guardada en Studio (como 250), y
+		-- ScaleTo es absoluto, no relativo. Asi que todas las escalas de aca abajo son
+		-- fracciones de ESA escala: 1 = el tamano de siempre, 0.4 = el 40%.
+		local escalaBase = clonGrande:IsA("Model") and clonGrande:GetScale() or 1
+		if escalaBase <= 0 then escalaBase = 1 end
+		if clonGrande:IsA("Model") then clonGrande:ScaleTo(escalaBase * GORDITO_ESC_INICIAL) end
 
 		local posInicio = centroMapa + Vector3.new(0, -700, 0)
 		local posFinal = centroMapa + Vector3.new(0, 80, 0)
 		local rotOriginal = CFrame.Angles(0, math.rad(180), 0)
 		clonGrande:PivotTo(CFrame.new(posInicio) * rotOriginal)
 
-		local subidaTotal = 7
+		-- la camara esta quieta en la panoramica, asi que los bordes de la pantalla
+		-- se pueden calcular una sola vez: de ahi salen volando los chicos
+		local cfCam = CFrame.new(camPanoramica, centroMapa)
+		local profundidad = (posFinal - camPanoramica):Dot(cfCam.LookVector)
+		local mitadAlto = math.tan(math.rad(camera.FieldOfView / 2)) * profundidad
+		local vp = camera.ViewportSize
+		local mitadAncho = mitadAlto * ((vp.Y > 0) and (vp.X / vp.Y) or (16 / 9))
+		if DIAG_GORDITO then
+			local tamG = clonGrande:IsA("Model") and clonGrande:GetExtentsSize() or Vector3.zero
+			local parte = clonGrande:FindFirstChildWhichIsA("BasePart", true)
+			local pivote = clonGrande:GetPivot().Position
+			warn(string.format("[GORDO] prof=%.0f mitadAncho=%.0f pantalla=%dx%d base=%.1f fraccion=%.2f tam=(%.0f,%.0f,%.0f)",
+				profundidad, mitadAncho, vp.X, vp.Y, escalaBase,
+				(clonGrande:IsA("Model") and clonGrande:GetScale() or 0) / escalaBase, tamG.X, tamG.Y, tamG.Z))
+			warn(string.format("[GORDO] debe ir a (%.0f,%.0f,%.0f). pivote=(%.0f,%.0f,%.0f) parte '%s'=(%.0f,%.0f,%.0f)",
+				posInicio.X, posInicio.Y, posInicio.Z, pivote.X, pivote.Y, pivote.Z,
+				parte and parte.Name or "ninguna",
+				parte and parte.Position.X or 0, parte and parte.Position.Y or 0, parte and parte.Position.Z or 0))
+		end
+		local function puntoBorde(fx, fy, margen)
+			return cfCam.Position
+				+ cfCam.LookVector * profundidad
+				+ cfCam.RightVector * (fx * mitadAncho + (fx >= 0 and margen or -margen))
+				+ cfCam.UpVector * (fy * mitadAlto)
+		end
+
+		local posGrande = posInicio      -- donde esta ahora: los voladores le apuntan ahi
+		local escalaAplicada = GORDITO_ESC_INICIAL
+		local escalaEnModelo = escalaAplicada   -- lo ultimo que se le paso a ScaleTo
+		local escalaDesde, escalaHasta, escalaInicio = escalaAplicada, escalaAplicada, -1
+		local mordidas = 0               -- cuantos lo alcanzaron
+		local totalVoladores = #GORDITO_ENTRADAS
+		local pasoEscala = (1 - GORDITO_ESC_INICIAL) / math.max(totalVoladores, 1)
+		local voladores = {}
+		local proximo = 1
+
+		local subidaTotal = GORDITO_SUBIDA
 		local subidaInicio = tick()
 
 		while true do
 			local elapsed = tick() - subidaInicio
 			local alpha = math.min(elapsed / subidaTotal, 1)
 			local eased = 1 - (1 - alpha) * (1 - alpha)
-			local posActual = posInicio:Lerp(posFinal, eased)
-			clonGrande:PivotTo(CFrame.new(posActual) * rotOriginal)
+			posGrande = posInicio:Lerp(posFinal, eased)
 
-			if alpha >= 1 then break end
+			-- sale el siguiente volador cuando le toca
+			while proximo <= totalVoladores and elapsed >= GORDITO_INICIO + (proximo - 1) * GORDITO_ENTRE do
+				local entrada = GORDITO_ENTRADAS[proximo]
+				local chico = prepararGordito("GorditoVolador" .. proximo)
+				chico.Parent = workspace
+				if chico:IsA("Model") then chico:ScaleTo(escalaBase * GORDITO_ESC_VOLADOR) end
+				-- ya medido de verdad: se corre su propio ancho mas alla del borde
+				local margen = 5
+				if chico:IsA("Model") then
+					local tam = chico:GetExtentsSize()
+					margen = math.max(tam.X, tam.Y, tam.Z) / 2 + 5
+				end
+				local desde = puntoBorde(entrada.fx, entrada.fy, margen)
+				chico:PivotTo(CFrame.new(desde) * rotOriginal)
+				table.insert(voladores, {modelo = chico, desde = desde, inicio = tick()})
+				if DIAG_GORDITO then
+					warn(string.format("[GORDO] sale el %d en t=%.2f margen=%.0f pos=(%.0f,%.0f,%.0f) a %.0f studs de la camara",
+						proximo, elapsed, margen, desde.X, desde.Y, desde.Z, (desde - camPanoramica).Magnitude))
+				end
+				proximo = proximo + 1
+			end
+
+			-- los que van en el aire persiguen al grande y desaparecen al llegar
+			for idx = #voladores, 1, -1 do
+				local vuelo = voladores[idx]
+				local t = math.min((tick() - vuelo.inicio) / GORDITO_SEG_VUELO, 1)
+				local suave = t * (0.4 + 0.6 * t)   -- entran despacio y aceleran al final
+				local pos = vuelo.desde:Lerp(posGrande, suave)
+				local dir = Vector3.new(posGrande.X - pos.X, 0, posGrande.Z - pos.Z)
+				if dir.Magnitude > 0.5 then
+					vuelo.modelo:PivotTo(CFrame.lookAt(pos, pos + dir) * CFrame.Angles(0, math.rad(GORDITO_GIRO_BASE), 0))
+				else
+					vuelo.modelo:PivotTo(CFrame.new(pos) * rotOriginal)
+				end
+				if t >= 1 then
+					vuelo.modelo:Destroy()
+					table.remove(voladores, idx)
+					mordidas = mordidas + 1
+					escalaDesde = escalaAplicada
+					escalaHasta = math.min(GORDITO_ESC_INICIAL + mordidas * pasoEscala, 1)
+					escalaInicio = tick()
+					if DIAG_GORDITO then
+						warn(string.format("[GORDO] llego el %d -> crece de %.2f a %.2f", mordidas, escalaDesde, escalaHasta))
+					end
+				end
+			end
+
+			-- el grande crece de a tirones, uno por cada volador que lo alcanza.
+			-- ScaleTo recorre el modelo entero, asi que solo se llama cuando el cambio
+			-- ya se nota: de a saltos de 0.01 en vez de uno por frame.
+			if escalaInicio > 0 then
+				local t = math.min((tick() - escalaInicio) / GORDITO_SEG_CRECER, 1)
+				local suave = 1 - (1 - t) * (1 - t) * (1 - t)
+				escalaAplicada = escalaDesde + (escalaHasta - escalaDesde) * suave
+				if clonGrande:IsA("Model") and (t >= 1 or math.abs(escalaAplicada - escalaEnModelo) >= 0.01) then
+					escalaEnModelo = escalaAplicada
+					clonGrande:ScaleTo(escalaBase * escalaEnModelo)
+				end
+				if t >= 1 then escalaInicio = -1 end
+			end
+			clonGrande:PivotTo(CFrame.new(posGrande) * rotOriginal)
+
+			local listo = alpha >= 1 and proximo > totalVoladores and #voladores == 0 and escalaInicio < 0
+			if listo or elapsed > subidaTotal + 10 then break end
 			task.wait()
 		end
 
-		task.wait(0.5)
+		-- si algo quedo a medio camino, que igual termine del tamano de siempre
+		for _, vuelo in ipairs(voladores) do vuelo.modelo:Destroy() end
+		if clonGrande:IsA("Model") and clonGrande:GetScale() < escalaBase then clonGrande:ScaleTo(escalaBase) end
+		clonGrande:PivotTo(CFrame.new(posFinal) * rotOriginal)
+
+		if DIAG_GORDITO then
+			local tamF = clonGrande:IsA("Model") and clonGrande:GetExtentsSize() or Vector3.zero
+			warn(string.format("[GORDO] termina. mordidas=%d fraccion=%.2f tam=(%.0f,%.0f,%.0f)", mordidas,
+				(clonGrande:IsA("Model") and clonGrande:GetScale() or 0) / escalaBase, tamF.X, tamF.Y, tamF.Z))
+		end
+		task.wait(GORDITO_PAUSA_FINAL)
 		clonGrande:Destroy()
 	end
 
