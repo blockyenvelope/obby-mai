@@ -144,6 +144,10 @@ local tugBarraFill = nil
 local tugDogLabel = nil
 local tugCatLabel = nil
 local tugFrame = nil
+-- Declarada aca arriba porque la barra vive colgada de la cabeza de Mai y ese
+-- cartel muere cuando ella revive: hay que rehacerla al empezar cada pelea, y
+-- eso pasa dentro de ejecutarChoque, mucho antes de donde se define.
+local crearTugOfWarGui
 local choqueCantidadRival = 0
 local choqueEsferaRival = nil
 local choqueRainbowRival = nil
@@ -333,6 +337,14 @@ end
 -- Diagnostico temporal de la acumulacion en vuelo. Poner en false para callarlo.
 local DIAG_VUELO = true
 local sumaEnVuelo = 0
+-- Direccion a la que pertenecen los movimientos pendientes. Importa cuando un
+-- choque invierte el sentido: esas donaciones venian del lado que perdio, asi
+-- que tienen que restar y no sumar.
+local sumaDireccion = 0
+-- Cuantas donaciones lleva la racha actual. Va aparte de tramosEnVuelo porque
+-- el choque re-encola el movimiento y eso reinicia los tramos, pero la racha
+-- de donaciones es la misma y el combo no debe volver a cero.
+local comboActual = 0
 local tramosEnVuelo = {}
 -- Movimientos que faltan en total, caminata mas sobrantes. currentMovimientos-
 -- Restantes no sirve para rotar el nombre porque durante la caminata solo
@@ -343,8 +355,16 @@ local restantesEnVuelo = 0
 -- se acumula nada, asi que no hay carrera con el arranque del movimiento.
 local function iniciarTramos(cantidadAbs, nombre)
 	tramosEnVuelo = {{cantidad = cantidadAbs, nombre = nombre or ""}}
-	sumaEnVuelo = 0
-	restantesEnVuelo = cantidadAbs
+	-- sumaEnVuelo NO se borra aca. El choque y la win re-encolan el movimiento, y
+	-- esto corre en cada item: borrarlo tiraba a la basura las donaciones que
+	-- habian llegado durante el choque. Ahora siguen pendientes y el primer bucle
+	-- que consuma las absorbe.
+	restantesEnVuelo = cantidadAbs + sumaEnVuelo
+	-- La racha arranca en 1 con la primera donacion de la cadena. Los movimientos
+	-- re-encolados por un choque o por la win la dejan como esta.
+	if comboActual == 0 then
+		comboActual = 1
+	end
 	if DIAG_VUELO then
 		print(string.format("[VUELO] INICIO movimiento cantidad=%s nombre=%q",
 			tostring(cantidadAbs), tostring(nombre)))
@@ -357,10 +377,25 @@ local function sumarRestantes(cantidadAbs)
 	restantesEnVuelo = restantesEnVuelo + cantidadAbs
 end
 
+-- Avisa cuando una donacion se va a la cola en vez de sumarse al movimiento.
+-- Esa es la rama que haria que la donacion "se mande de nuevo" mas tarde.
+local function diagEncolada(etiqueta, cantidad)
+	if DIAG_VUELO then
+		warn(string.format("[VUELO] ENCOLADA %s cantidad=%s: arranca un movimiento nuevo despues",
+			tostring(etiqueta), tostring(cantidad)))
+	end
+end
+
 local function acumularEnVuelo(cantidadAbs, nombre)
 	sumaEnVuelo = sumaEnVuelo + cantidadAbs
+	sumaDireccion = currentDirection
+	comboActual += 1
 	table.insert(tramosEnVuelo, {cantidad = cantidadAbs, nombre = nombre or ""})
 	sumarRestantes(cantidadAbs)
+	-- El cartel de combo va aca y no en cada rama: por esta funcion pasan las
+	-- ocho (las donaciones 3, 4, 8 y 9, cada una por el teclado y por el evento
+	-- del servidor), asi que no queda ningun sitio que se pueda olvidar.
+	Combo.mostrar(comboActual)
 	if DIAG_VUELO then
 		print(string.format("[VUELO] ACUMULA +%s de %q -> tramos=%d suma=%d restantes=%d",
 			tostring(cantidadAbs), tostring(nombre), #tramosEnVuelo, sumaEnVuelo, restantesEnVuelo))
@@ -1956,6 +1991,9 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	local esChoque30 = (math.abs(cantidadRival) == 30)
 	local esChoque80 = (math.abs(cantidadRival) == 80)
 	local esChoque300 = (math.abs(cantidadRival) == 300)
+	-- Los choques de 80 y de 300 pelean con barra: las donaciones que llegan
+	-- entran a la pelea en curso. Los de 3 y 30 resuelven de una.
+	local usaTugOfWar = esChoque300 or esChoque80
 
 	-- Limpiar mascotas huerfanas de choques anteriores (excluir la original actual)
 	limpiarMascotasHuerfanas(esferaOriginal, rainbowOriginal)
@@ -2301,7 +2339,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	-- TUG OF WAR: para choque 300, velocidad fija rapida 0.02s
 	local dogPowerInicial = 0
 	local catPowerInicial = 0
-	if esChoque300 then
+	if usaTugOfWar then
 		durationPerConsume = 0.02
 		dogPowerInicial = stepOriginal > 0 and movRestantesOriginal or movRestantesRival
 		catPowerInicial = stepOriginal > 0 and movRestantesRival or movRestantesOriginal
@@ -2313,6 +2351,8 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		local nombreCatInicial = stepOriginal < 0 and (nombreOriginal or "") or (choqueNombreRival or "")
 		tugDogQueue = {{donante = nombreDogInicial, cantidad = dogPowerInicial}}
 		tugCatQueue = {{donante = nombreCatInicial, cantidad = catPowerInicial}}
+		-- El cartel muere con el personaje, asi que se rehace en cada pelea.
+		crearTugOfWarGui()
 		if tugFrame then tugFrame.Visible = true end
 		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
 		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
@@ -2322,11 +2362,64 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 			tugBarraFill.Size = UDim2.new(ratio, 0, 1, 0)
 		end
 	end
+	-- Mecanica del tug of war: baja el poder de los dos lados, consume la
+	-- cabeza de cada cola, rota los nombres y ajusta la velocidad y la barra.
+	-- Vivia dentro de la rama del choque 300 y por eso las de 80 no tenian
+	-- barra: cada donacion nueva encadenaba otro choque, con mascota y
+	-- cinematica nuevas, en vez de entrar a la pelea en curso. Recibe las dos
+	-- mascotas para que la usen tanto el 300 (Iggy/Bingus) como el 80
+	-- (PerroBonito/HelloKitty).
+	local function consumirTug(mascotaDog, mascotaCat)
+		-- TUG OF WAR: decrementar 1 por tick (las donaciones que lleguen suman externamente)
+		tugDogPower = math.max(0, tugDogPower - 1)
+		tugCatPower = math.max(0, tugCatPower - 1)
+		-- TUG OF WAR: consumir 1 de la cabeza de cada queue y actualizar nombres en mascotas
+		if tugDogQueue[1] then
+			tugDogQueue[1].cantidad = tugDogQueue[1].cantidad - 1
+			if tugDogQueue[1].cantidad <= 0 then table.remove(tugDogQueue, 1) end
+		end
+		if tugCatQueue[1] then
+			tugCatQueue[1].cantidad = tugCatQueue[1].cantidad - 1
+			if tugCatQueue[1].cantidad <= 0 then table.remove(tugCatQueue, 1) end
+		end
+		local nombreDogActual = tugDogQueue[1] and tugDogQueue[1].donante or ""
+		local nombreCatActual = tugCatQueue[1] and tugCatQueue[1].donante or ""
+		if mascotaDog then
+			local billDog = mascotaDog:FindFirstChild("NombreDonanteGui", true)
+			if billDog then
+				local lblDog = billDog:FindFirstChildOfClass("TextLabel")
+				if lblDog then lblDog.Text = nombreDogActual end
+			end
+		end
+		if mascotaCat then
+			local billCat = mascotaCat:FindFirstChild("NombreDonanteGui", true)
+			if billCat then
+				local lblCat = billCat:FindFirstChildOfClass("TextLabel")
+				if lblCat then lblCat.Text = nombreCatActual end
+			end
+		end
+		-- Velocidad basada en maxAlcanzado: arriba de 800 acelera mucho
+		if tugMaxAlcanzado >= 6000 then durationPerConsume = 0.001
+		elseif tugMaxAlcanzado >= 4000 then durationPerConsume = 0.0015
+		elseif tugMaxAlcanzado >= 2500 then durationPerConsume = 0.002
+		elseif tugMaxAlcanzado >= 1500 then durationPerConsume = 0.003
+		elseif tugMaxAlcanzado >= 800 then durationPerConsume = 0.005
+		elseif tugMaxAlcanzado >= 600 then durationPerConsume = 0.013
+		else durationPerConsume = 0.02
+		end
+		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+		if tugBarraFill then
+			local total = math.max(0, tugDogPower) + math.max(0, tugCatPower)
+			local ratio = total > 0 and (math.max(0, tugDogPower) / total) or 0.5
+			tugBarraFill.Size = UDim2.new(ratio, 0, 1, 0)
+		end
+	end
 	-- Consumir movimientos simultaneamente (Mai quieta)
 	local consumidos = 0
 	local totalConsumir = math.min(movRestantesOriginal, movRestantesRival)
 
-	while (esChoque300 and tugDogPower > 0 and tugCatPower > 0) or (not esChoque300 and consumidos < totalConsumir) do
+	while (usaTugOfWar and tugDogPower > 0 and tugCatPower > 0) or (not usaTugOfWar and consumidos < totalConsumir) do
 		consumidos = consumidos + 1
 
 		if esChoque30 then
@@ -2336,6 +2429,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 			if choqueCorazones then actualizarEsfera(choqueCorazones, hrp, 1) end
 			if choqueCalaveras then actualizarEsfera(choqueCalaveras, hrp, -1) end
 		elseif esChoque80 then
+			consumirTug(choquePerro, choqueKitty)
 			if choquePerro then actualizarEsfera(choquePerro, hrp, 1) end
 			if choqueKitty then actualizarEsfera(choqueKitty, hrp, -1) end
 			if choqueKameAzul and choquePerro then
@@ -2351,50 +2445,7 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 				choqueKameRosa:PivotTo(CFrame.lookAt(medio, maiPos) * CFrame.Angles(0, math.rad(-90), 0))
 			end
 		elseif esChoque300 then
-			-- TUG OF WAR: decrementar 1 por tick (las donaciones que lleguen suman externamente)
-			tugDogPower = math.max(0, tugDogPower - 1)
-			tugCatPower = math.max(0, tugCatPower - 1)
-			-- TUG OF WAR: consumir 1 de la cabeza de cada queue y actualizar nombres en mascotas
-			if tugDogQueue[1] then
-				tugDogQueue[1].cantidad = tugDogQueue[1].cantidad - 1
-				if tugDogQueue[1].cantidad <= 0 then table.remove(tugDogQueue, 1) end
-			end
-			if tugCatQueue[1] then
-				tugCatQueue[1].cantidad = tugCatQueue[1].cantidad - 1
-				if tugCatQueue[1].cantidad <= 0 then table.remove(tugCatQueue, 1) end
-			end
-			local nombreDogActual = tugDogQueue[1] and tugDogQueue[1].donante or ""
-			local nombreCatActual = tugCatQueue[1] and tugCatQueue[1].donante or ""
-			if choqueIggy then
-				local billDog = choqueIggy:FindFirstChild("NombreDonanteGui", true)
-				if billDog then
-					local lblDog = billDog:FindFirstChildOfClass("TextLabel")
-					if lblDog then lblDog.Text = nombreDogActual end
-				end
-			end
-			if choqueBingus then
-				local billCat = choqueBingus:FindFirstChild("NombreDonanteGui", true)
-				if billCat then
-					local lblCat = billCat:FindFirstChildOfClass("TextLabel")
-					if lblCat then lblCat.Text = nombreCatActual end
-				end
-			end
-			-- Velocidad basada en maxAlcanzado: arriba de 800 acelera mucho
-			if tugMaxAlcanzado >= 6000 then durationPerConsume = 0.001
-			elseif tugMaxAlcanzado >= 4000 then durationPerConsume = 0.0015
-			elseif tugMaxAlcanzado >= 2500 then durationPerConsume = 0.002
-			elseif tugMaxAlcanzado >= 1500 then durationPerConsume = 0.003
-			elseif tugMaxAlcanzado >= 800 then durationPerConsume = 0.005
-			elseif tugMaxAlcanzado >= 600 then durationPerConsume = 0.013
-			else durationPerConsume = 0.02
-			end
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
-			if tugBarraFill then
-				local total = math.max(0, tugDogPower) + math.max(0, tugCatPower)
-				local ratio = total > 0 and (math.max(0, tugDogPower) / total) or 0.5
-				tugBarraFill.Size = UDim2.new(ratio, 0, 1, 0)
-			end
+			consumirTug(choqueIggy, choqueBingus)
 			if choqueIggy then actualizarEsfera(choqueIggy, hrp, 1) end
 			if choqueBingus then actualizarEsfera(choqueBingus, hrp, -1) end
 			if choqueWindPos and choqueIggy then
@@ -2418,15 +2469,16 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		end
 
 		task.wait(durationPerConsume)
-		-- Revisar si llego otro choque (no aplica para choque 300 que usa tug of war)
-		if choqueActivo and not esChoque300 then
+		-- Con barra no se encadena otro choque: la donacion entra a la pelea en
+		-- curso sumando poder, y por eso ya no se reinicia la mascota.
+		if choqueActivo and not usaTugOfWar then
 			break
 		end
 	end
 
 	-- Calcular resultado
 	local restantesOriginal, restantesRival
-	if esChoque300 then
+	if usaTugOfWar then
 		if stepOriginal > 0 then
 			restantesOriginal = tugDogPower
 			restantesRival = tugCatPower
@@ -2438,8 +2490,8 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		restantesOriginal = movRestantesOriginal - consumidos
 		restantesRival = movRestantesRival - consumidos
 	end
-	-- TUG OF WAR: ocultar GUI al terminar choque 300
-	if esChoque300 then
+	-- TUG OF WAR: ocultar GUI al terminar el choque con barra
+	if usaTugOfWar then
 		tugOfWarActivo = false
 		tugDogPower = 0
 		tugCatPower = 0
@@ -2686,6 +2738,33 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		end
 	end
 end
+
+-- Las donaciones que llegan mientras corre un choque no alcanzan a entrar a la
+-- pelea: el tug of war existe solo para las de 300, y para las de 80 el choque
+-- resuelve con las cantidades que tenia al empezar. Pero son fuerza real, asi
+-- que se suman al resultado en su propia direccion, o se restan si venian del
+-- lado que perdio. Antes se perdian: el choque re-encola el movimiento y el
+-- arranque del movimiento nuevo las borraba.
+--
+-- Va envuelto aca y no en los cinco sitios que llaman a ejecutarChoque a
+-- proposito: el mismo calculo repetido en varios lugares ya nos costo tres bugs.
+local ejecutarChoqueCrudo = ejecutarChoque
+ejecutarChoque = function(...)
+	local resultado, esferaGanadora, rainbowGanador = ejecutarChoqueCrudo(...)
+	if sumaEnVuelo > 0 then
+		local direccion = sumaDireccion ~= 0 and sumaDireccion or 1
+		local aporte = sumaEnVuelo * direccion
+		if DIAG_VUELO then
+			warn(string.format("[VUELO] NETO choque: resultado=%s vuelo=%s -> %s",
+				tostring(resultado), tostring(aporte), tostring(resultado + aporte)))
+		end
+		sumaEnVuelo = 0
+		sumaDireccion = 0
+		resultado = resultado + aporte
+	end
+	return resultado, esferaGanadora, rainbowGanador
+end
+
 -- Helper: crea sonido segun cantidad de donacion (positiva o negativa)
 local function crearSonidoDonacion(cantidad)
 	local sonido = Instance.new("Sound")
@@ -2857,8 +2936,11 @@ local function procesarCola(hrp, humanoid, parts)
 				hrp.CFrame = CFrame.lookAt(hrp.Position, lookPos)
 			end
 
-			-- Animacion de entrada HelloKitty
-			if esfera and esfera.Name == "HelloKittyEmpuje" then
+			-- Animacion de entrada HelloKitty. El "not forzarSaltarEntrada" es lo que evita
+			-- que se repita cuando el movimiento viene re-encolado por un choque: es
+			-- la continuacion del mismo movimiento, no una donacion nueva. La rama de
+			-- caminata ya lo hacia con saltarEntrada; este bloque no lo miraba.
+			if esfera and esfera.Name == "HelloKittyEmpuje" and not forzarSaltarEntrada then
 				local offsetFinal = hrp.CFrame.LookVector * 16
 				local posicionFinal = hrp.Position + offsetFinal
 				local posicionInicio = posicionFinal + Vector3.new(0, 50, 0)
@@ -2901,8 +2983,11 @@ local function procesarCola(hrp, humanoid, parts)
 				end
 			end
 
-			-- Animacion de entrada Dio
-			if esfera and esfera.Name == "DioEmpuje" then
+			-- Animacion de entrada Dio. El "not forzarSaltarEntrada" es lo que evita
+			-- que se repita cuando el movimiento viene re-encolado por un choque: es
+			-- la continuacion del mismo movimiento, no una donacion nueva. La rama de
+			-- caminata ya lo hacia con saltarEntrada; este bloque no lo miraba.
+			if esfera and esfera.Name == "DioEmpuje" and not forzarSaltarEntrada then
 				local offsetFinal = hrp.CFrame.LookVector * 12
 				local posicionFinal = hrp.Position + offsetFinal
 				local posicionInicio = posicionFinal + Vector3.new(0, 50, 0)
@@ -3038,6 +3123,37 @@ local function procesarCola(hrp, humanoid, parts)
 					windClone.Parent = workspace
 					rainbowClone = windClone
 				end
+			elseif esfera and esfera.Name == "DioEmpuje" and forzarSaltarEntrada then
+				-- Camino rapido. La animacion de arriba no es solo un adorno: es la que
+				-- convierte a Dio en Bingus, el gato. Saltarsela entera dejaba a Dio en
+				-- pantalla cuando el movimiento venia re-encolado por un choque. Aca se
+				-- crea Bingus directo, sin cinematica, igual que hace la rama de
+				-- caminata en su variante con saltarEntrada.
+				if esfera then esfera:Destroy() end
+				local bingusModel = game:GetService("ReplicatedStorage"):FindFirstChild("bingus")
+				if bingusModel then
+					esfera = bingusModel:Clone()
+					esfera.Name = "BingusEmpuje"
+					esfera:ScaleTo(0.01)
+					for _, desc in ipairs(esfera:GetDescendants()) do
+						if desc:IsA("JointInstance") then desc:Destroy()
+						elseif desc:IsA("BasePart") then desc.Anchored = true desc.CanCollide = false end
+					end
+					esfera.Parent = workspace
+				end
+				local windPart = game:GetService("ReplicatedStorage"):FindFirstChild("WindPart")
+				if windPart then
+					local windClone = windPart:Clone()
+					windClone.Name = "WindEfecto"
+					for _, desc in ipairs(windClone:GetDescendants()) do
+						if desc:IsA("BasePart") then
+							desc.Anchored = true
+							desc.CanCollide = false
+						end
+					end
+					windClone.Parent = workspace
+					rainbowClone = windClone
+				end
 			end
 
 			-- Camara frontal mostrando spawn y contador
@@ -3146,7 +3262,9 @@ local function procesarCola(hrp, humanoid, parts)
 						Estado.currentNombreDonante = nombreGanadorChoque
 						choqueNombreRival = ""
 						currentCantidadOriginal = tipoGanador
-						table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, nombre = nombreGanadorChoque})
+						-- saltarAnimacion: es la continuacion del mismo movimiento, no una
+						-- donacion nueva. Sin esto se repite la cinematica de entrada.
+						table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
 						activarCamara(hrp)
 					end
 					-- Limpiar mascotas
@@ -4759,7 +4877,9 @@ local function procesarCola(hrp, humanoid, parts)
 							local nombreGanadorChoque = choqueNombreRival or ""
 							Estado.currentNombreDonante = nombreGanadorChoque
 							choqueNombreRival = ""
-							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, nombre = nombreGanadorChoque})
+							-- saltarAnimacion: es la continuacion del mismo movimiento, no una
+							-- donacion nueva. Sin esto se repite la cinematica de entrada.
+							table.insert(moveQueue, 1, {cantidad = resultado, tipo = tipoGanador, saltarAnimacion = true, nombre = nombreGanadorChoque})
 						elseif resultado > 0 then
 							-- positivo gano, movimientos consumidos
 						end
@@ -4893,6 +5013,8 @@ moverNiveles = function(cantidadOrTable: any)
 	Estado.currentNombreDonante = ""
 	tramosEnVuelo = {}
 	sumaEnVuelo = 0
+	sumaDireccion = 0
+	comboActual = 0
 	Estado.esferaActual = nil
 	choqueNombreRival = ""
 	if #Estado.colaEpica > 0 then
@@ -5128,25 +5250,44 @@ descontarWinsInmediato = function(cantidad)
 	verificarKickCountdown()
 end
 
--- TUG OF WAR GUI: barra horizontal centrada con labels Dog Power y Cat Power
-local function crearTugOfWarGui()
-	local playerGui = player:WaitForChild("PlayerGui")
-	local anterior = playerGui:FindFirstChild("TugOfWarGui")
+-- Medidas de la barra de choque. Estaba en 600x60 en medio de la pantalla y se
+-- veia enorme; ahora va sobre la cabeza de Mai y mucho mas chica.
+local ANCHO_BARRA = 260
+local ALTO_BARRA = 26
+local ALTURA_BARRA_STUDS = 4
+
+-- TUG OF WAR GUI: barra sobre la cabeza de Mai con labels Dog Power y Cat Power
+crearTugOfWarGui = function()
+	-- La barra va sobre la cabeza de Mai, no en medio de la pantalla. Si todavia
+	-- no hay personaje, no se puede colgar: se rehace al empezar la pelea.
+	local personaje = player.Character
+	local cabeza = personaje and (personaje:FindFirstChild("Head") or personaje:FindFirstChild("HumanoidRootPart"))
+	if not cabeza then
+		tugFrame = nil
+		tugBarraFill = nil
+		tugDogLabel = nil
+		tugCatLabel = nil
+		return
+	end
+	local anterior = cabeza:FindFirstChild("TugOfWarGui")
 	if anterior then anterior:Destroy() end
-	local screenGui = Instance.new("ScreenGui")
+	local screenGui = Instance.new("BillboardGui")
 	screenGui.Name = "TugOfWarGui"
-	screenGui.ResetOnSpawn = false
-	screenGui.Parent = playerGui
+	screenGui.Size = UDim2.fromOffset(ANCHO_BARRA, ALTO_BARRA)
+	screenGui.StudsOffset = Vector3.new(0, ALTURA_BARRA_STUDS, 0)
+	screenGui.AlwaysOnTop = true
+	screenGui.MaxDistance = 250
+	screenGui.Parent = cabeza
 	local frame = Instance.new("Frame")
 	frame.Name = "TugFrame"
-	frame.Size = UDim2.new(0, 600, 0, 60)
-	frame.Position = UDim2.new(0.5, -300, 0.35, 0)
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.Position = UDim2.fromScale(0, 0)
 	frame.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
 	frame.BorderSizePixel = 0
 	frame.Visible = false
 	frame.Parent = screenGui
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 12)
+	corner.CornerRadius = UDim.new(0, math.floor(ALTO_BARRA / 2))
 	corner.Parent = frame
 	local barraFill = Instance.new("Frame")
 	barraFill.Name = "BarraFill"
@@ -5156,7 +5297,7 @@ local function crearTugOfWarGui()
 	barraFill.BorderSizePixel = 0
 	barraFill.Parent = frame
 	local cornerFill = Instance.new("UICorner")
-	cornerFill.CornerRadius = UDim.new(0, 12)
+	cornerFill.CornerRadius = UDim.new(0, math.floor(ALTO_BARRA / 2))
 	cornerFill.Parent = barraFill
 	local dogLabel = Instance.new("TextLabel")
 	dogLabel.Name = "DogLabel"
@@ -8463,6 +8604,13 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 	if not accion then return end
 
+	if DIAG_VUELO then
+		print(string.format("[VUELO] TECLA %s isMoving=%s dir=%s restantes=%s orig=%s tramos=%d tug=%s choque=%s",
+			tostring(accion), tostring(Estado.isMoving), tostring(currentDirection),
+			tostring(currentMovimientosRestantes), tostring(currentCantidadOriginal),
+			#tramosEnVuelo, tostring(tugOfWarActivo), tostring(choqueActivo)))
+	end
+
 	if accion == "pos3" then
 		if Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentMovimientosRestantes <= 3 and currentCantidadOriginal == -3 then
@@ -8486,7 +8634,14 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			moverNiveles(30)
 		end
 	elseif accion == "pos80" then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugDogPower = tugDogPower + 80
+			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
+			table.insert(tugDogQueue, {donante = nombreDonante or "", cantidad = 80})
+			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
 				choqueCantidadRival = 80
@@ -8494,10 +8649,9 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				-- Misma direccion y mismo tipo: se suma al movimiento en curso en vez
 				-- de esperar turno, y el nombre rota cuando le toque su tanda.
 				acumularEnVuelo(80, nombreDonante)
-				-- Por ahora el cartel de combo es solo para esta donacion.
-				Combo.mostrar(#tramosEnVuelo)
 			else
 				table.insert(Estado.colaEpica, 80)
+				diagEncolada("teclado pos80", 80)
 			end
 		else
 			-- El teclado es solo para pruebas: toma el nombre del cuadro
@@ -8522,6 +8676,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				acumularEnVuelo(300, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, 300)
+				diagEncolada("teclado pos300", 300)
 			end
 		else
 			-- El teclado es solo para pruebas: toma el nombre del cuadro
@@ -8558,7 +8713,14 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 			moverNiveles(-30)
 		end
 	elseif accion == "neg80" then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugCatPower = tugCatPower + 80
+			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
+			table.insert(tugCatQueue, {donante = nombreDonante or "", cantidad = 80})
+			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
 				choqueCantidadRival = -80
@@ -8568,6 +8730,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				acumularEnVuelo(80, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, -80)
+				diagEncolada("teclado neg80", -80)
 			end
 		else
 			-- El teclado es solo para pruebas: toma el nombre del cuadro
@@ -8592,6 +8755,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				acumularEnVuelo(300, nombreDonante)
 			else
 				table.insert(Estado.colaEpica, -300)
+				diagEncolada("teclado neg300", -300)
 			end
 		else
 			-- El teclado es solo para pruebas: toma el nombre del cuadro
@@ -8671,9 +8835,10 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 	local teclaNum = tonumber(tecla)
 	nombre = nombre or ""
 	if DIAG_VUELO then
-		print(string.format("[VUELO] LLEGA tecla=%s nombre=%q isMoving=%s dir=%s restantes=%s orig=%s tramos=%d",
+		print(string.format("[VUELO] LLEGA tecla=%s nombre=%q isMoving=%s dir=%s restantes=%s orig=%s tramos=%d tug=%s choque=%s",
 			tostring(teclaNum), tostring(nombre), tostring(Estado.isMoving), tostring(currentDirection),
-			tostring(currentMovimientosRestantes), tostring(currentCantidadOriginal), #tramosEnVuelo))
+			tostring(currentMovimientosRestantes), tostring(currentCantidadOriginal), #tramosEnVuelo,
+			tostring(tugOfWarActivo), tostring(choqueActivo)))
 	end
 	-- Cola visual
 	if _G.agregarColaVisual then
@@ -8733,7 +8898,14 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 	end
 
 	if teclaNum == 3 then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugDogPower = tugDogPower + 80
+			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
+			table.insert(tugDogQueue, {donante = nombre or "", cantidad = 80})
+			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
 				choqueCantidadRival = 80
@@ -8742,10 +8914,9 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				-- Misma direccion y mismo tipo: se suma al movimiento en curso y el
 				-- nombre de quien la mando rota cuando le toque su tanda.
 				acumularEnVuelo(80, nombre)
-				-- Por ahora el cartel de combo es solo para esta donacion.
-				Combo.mostrar(#tramosEnVuelo)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 80, nombre = nombre})
+				diagEncolada("evento 3", 80)
 			end
 		else
 			Estado.currentNombreDonante = nombre
@@ -8753,7 +8924,14 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 4 then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugDogPower = tugDogPower + 300
+			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
+			table.insert(tugDogQueue, {donante = nombre or "", cantidad = 300})
+			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -300 then
 				choqueActivo = true
 				choqueCantidadRival = 300
@@ -8764,6 +8942,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				acumularEnVuelo(300, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = 300, nombre = nombre})
+				diagEncolada("evento 4", 300)
 			end
 		else
 			Estado.currentNombreDonante = nombre
@@ -8771,7 +8950,14 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 8 then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugCatPower = tugCatPower + 80
+			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
+			table.insert(tugCatQueue, {donante = nombre or "", cantidad = 80})
+			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
 				choqueCantidadRival = -80
@@ -8782,6 +8968,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				acumularEnVuelo(80, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -80, nombre = nombre})
+				diagEncolada("evento 8", -80)
 			end
 		else
 			Estado.currentNombreDonante = nombre
@@ -8789,7 +8976,14 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		end
 
 	elseif teclaNum == 9 then
-		if Estado.isMoving then
+		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
+		-- su lado, en vez de encadenar otro choque con mascota nueva.
+		if tugOfWarActivo then
+			tugCatPower = tugCatPower + 300
+			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
+			table.insert(tugCatQueue, {donante = nombre or "", cantidad = 300})
+			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 300 then
 				choqueActivo = true
 				choqueCantidadRival = -300
@@ -8800,6 +8994,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 				acumularEnVuelo(300, nombre)
 			else
 				table.insert(Estado.colaEpica, {cantidad = -300, nombre = nombre})
+				diagEncolada("evento 9", -300)
 			end
 		else
 			Estado.currentNombreDonante = nombre

@@ -1,27 +1,41 @@
 --!strict
 -- Combo
--- Cartel de combo "xN" estilo brasa: entra de golpe, tiembla, y la paleta, el
--- tamano y la sacudida escalan con el numero. Por ahora lo dispara solo la
--- donacion 3 (+80), desde los dos caminos: el teclado y el evento del servidor.
+-- Cartel "xN" estilo brasa: entra de golpe, tiembla, y la paleta, el tamano y
+-- la sacudida escalan con el numero. Va pegado a la mascota, justo encima del
+-- cartel del nombre del donante, sin taparlo.
 --
 -- El numero que recibe es cuantas donaciones se apilaron en el movimiento en
 -- curso, o sea #tramosEnVuelo del LocalScript. Dos seguidas es x2, tres es x3.
+--
+-- Hasta PERSISTE_DESDE el cartel se va solo despues de un rato. Desde ahi se
+-- queda hasta que termina la donacion, y cada donacion nueva sube el numero en
+-- el sitio en vez de rehacer el cartel.
 
-local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
-local player = Players.LocalPlayer
+local Estado = require(script.Parent:WaitForChild("Estado"))
 
 -- ===================== Ajustes =====================
 
--- Posicion vertical del cartel, en fraccion de pantalla. 0.18 lo deja arriba,
--- sin tapar a Mai ni la cola de donaciones.
-local ALTURA = 0.18
--- Cuanto se queda quieto antes de irse.
+-- Mismo punto de anclaje que el cartel del nombre, que vive a 5 studs.
+local ALTURA_STUDS = 5
+-- Separacion en pixeles entre el borde de abajo del combo y el centro del
+-- nombre. El nombre mide 40 px de alto, o sea 20 hacia arriba: con 26 queda
+-- holgura. Sube este numero si lo ves muy pegado.
+local SEPARACION = 26
+-- Multiplicador global del tamano. Si el cartel sale muy chico o muy grande,
+-- este es el unico numero que hay que mover.
+local ESCALA = 1
+-- Desde este combo el cartel se queda hasta que termina la donacion.
+local PERSISTE_DESDE = 5
+-- Para los combos que no persisten: cuanto se queda quieto antes de irse.
 local SEGUNDOS_QUIETO = 1.1
--- Cuanto tarda en desvanecerse al final.
 local SEGUNDOS_SALIDA = 0.35
+-- Hasta cuantos segundos esperar a que haya una mascota viva. La segunda
+-- donacion suele llegar mientras la mascota se esta reemplazando en la
+-- animacion de entrada, y sin esta espera ese combo no se veria nunca.
+local SEGUNDOS_ESPERA_MASCOTA = 1.2
 
 type Nivel = {
 	minimo: number,
@@ -31,13 +45,14 @@ type Nivel = {
 	sacudida: number,
 }
 
--- De mayor a menor: se toma el primero cuyo minimo alcance el numero.
+-- De mayor a menor: se toma el primero cuyo minimo alcance el numero. Los
+-- tamanos estan en el espacio del billboard, donde el nombre mide 40.
 local NIVELES: { Nivel } = {
-	{ minimo = 30, color = Color3.fromRGB(199, 125, 255), etiqueta = "IMPARABLE", tamano = 108, sacudida = 3.2 },
-	{ minimo = 15, color = Color3.fromRGB(255, 59, 59),   etiqueta = "BRUTAL",    tamano = 98,  sacudida = 2.4 },
-	{ minimo = 7,  color = Color3.fromRGB(255, 140, 66),  etiqueta = "EN LLAMAS", tamano = 88,  sacudida = 1.7 },
-	{ minimo = 4,  color = Color3.fromRGB(255, 224, 102), etiqueta = "RACHA",     tamano = 78,  sacudida = 1.1 },
-	{ minimo = 0,  color = Color3.fromRGB(255, 255, 255), etiqueta = "COMBO",     tamano = 66,  sacudida = 0.6 },
+	{ minimo = 30, color = Color3.fromRGB(199, 125, 255), etiqueta = "IMPARABLE", tamano = 78, sacudida = 3.2 },
+	{ minimo = 15, color = Color3.fromRGB(255, 59, 59),   etiqueta = "BRUTAL",    tamano = 70, sacudida = 2.4 },
+	{ minimo = 7,  color = Color3.fromRGB(255, 140, 66),  etiqueta = "EN LLAMAS", tamano = 62, sacudida = 1.7 },
+	{ minimo = 4,  color = Color3.fromRGB(255, 224, 102), etiqueta = "RACHA",     tamano = 54, sacudida = 1.1 },
+	{ minimo = 0,  color = Color3.fromRGB(255, 255, 255), etiqueta = "COMBO",     tamano = 46, sacudida = 0.6 },
 }
 
 -- Voces: cuando Mai grabe los "x2", "x3", "x4"... y los subas a Roblox, pega
@@ -52,17 +67,24 @@ local VOLUMEN_VOZ = 1
 
 -- ===================== Estado del modulo =====================
 
+type Piezas = {
+	marco: Frame,
+	escala: UIScale,
+	numero: TextLabel,
+	borde: UIStroke,
+	nivel: TextLabel,
+	bordeNivel: UIStroke,
+}
+
 local Combo = {}
 
-local contenedor: Frame? = nil
-local escala: UIScale? = nil
-local etqNumero: TextLabel? = nil
-local etqNivel: TextLabel? = nil
-
--- Cada vez que se muestra un combo nuevo sube. Las corrutinas del combo viejo
--- comparan contra esto y se cortan solas, en vez de pelear por el cartel.
+-- Cada vez que se muestra un combo nuevo sube. Lo que quedo del combo viejo
+-- compara contra esto y se corta solo, en vez de pelear por el cartel.
 local generacion = 0
 local sacudiendo: RBXScriptConnection? = nil
+local piezas: Piezas? = nil
+local numeroActual = 0
+local persistente = false
 
 local function nivelDe(n: number): Nivel
 	for _, nivel in NIVELES do
@@ -73,31 +95,73 @@ local function nivelDe(n: number): Nivel
 	return NIVELES[#NIVELES]
 end
 
-local function construir()
-	local anterior = player:FindFirstChild("PlayerGui")
-	if not anterior then
-		return
+local function detenerSacudida()
+	if sacudiendo then
+		sacudiendo:Disconnect()
+		sacudiendo = nil
 	end
-	local viejo = anterior:FindFirstChild("ComboGui")
+end
+
+-- El cartel sigue en pie? Muere junto con la mascota a la que esta colgado.
+local function vivas(): boolean
+	local p = piezas
+	return p ~= nil and p.marco.Parent ~= nil
+end
+
+-- La parte de la mascota a la que colgar el cartel: la misma a la que el juego
+-- le cuelga el nombre.
+local function parteDe(modelo: Instance?): BasePart?
+	if not modelo or not modelo.Parent then
+		return nil
+	end
+	if modelo:IsA("BasePart") then
+		return modelo
+	end
+	return modelo:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Espera a que haya una mascota viva, hasta el limite.
+local function esperarParte(mia: number): BasePart?
+	local limite = os.clock() + SEGUNDOS_ESPERA_MASCOTA
+	while true do
+		if generacion ~= mia then
+			return nil
+		end
+		local parte = parteDe(Estado.esferaActual)
+		if parte then
+			return parte
+		end
+		if os.clock() >= limite then
+			return nil
+		end
+		task.wait()
+	end
+end
+
+local function construir(parte: BasePart): Piezas
+	local viejo = parte:FindFirstChild("ComboGui")
 	if viejo then
 		viejo:Destroy()
 	end
 
-	local pantalla = Instance.new("ScreenGui")
-	pantalla.Name = "ComboGui"
-	pantalla.ResetOnSpawn = false
-	pantalla.IgnoreGuiInset = true
-	pantalla.DisplayOrder = 50
-	pantalla.Parent = anterior
+	local bill = Instance.new("BillboardGui")
+	bill.Name = "ComboGui"
+	bill.Size = UDim2.fromOffset(400, 220)
+	bill.StudsOffset = Vector3.new(0, ALTURA_STUDS, 0)
+	bill.AlwaysOnTop = true
+	bill.MaxDistance = 200
+	bill.Parent = parte
 
+	-- El billboard queda centrado en el mismo punto que el nombre. El
+	-- contenedor se ancla por abajo y sube SEPARACION pixeles desde ese centro,
+	-- asi el combo siempre queda por encima del nombre y nunca sobre el.
 	local marco = Instance.new("Frame")
 	marco.Name = "Contenedor"
-	marco.AnchorPoint = Vector2.new(0.5, 0.5)
-	marco.Position = UDim2.new(0.5, 0, ALTURA, 0)
-	marco.Size = UDim2.fromOffset(600, 150)
+	marco.AnchorPoint = Vector2.new(0.5, 1)
+	marco.Position = UDim2.new(0.5, 0, 0.5, -SEPARACION)
+	marco.Size = UDim2.fromOffset(400, 120)
 	marco.BackgroundTransparency = 1
-	marco.Visible = false
-	marco.Parent = pantalla
+	marco.Parent = bill
 
 	local uiEscala = Instance.new("UIScale")
 	uiEscala.Scale = 1
@@ -105,30 +169,29 @@ local function construir()
 
 	local numero = Instance.new("TextLabel")
 	numero.Name = "Numero"
-	numero.AnchorPoint = Vector2.new(0.5, 0.5)
-	numero.Position = UDim2.new(0.5, 0, 0.42, 0)
-	numero.Size = UDim2.fromOffset(600, 110)
+	numero.AnchorPoint = Vector2.new(0.5, 1)
+	numero.Position = UDim2.new(0.5, 0, 1, -22)
+	numero.Size = UDim2.fromOffset(400, 90)
 	numero.BackgroundTransparency = 1
 	numero.Font = Enum.Font.GothamBlack
-	numero.TextSize = 66
 	numero.TextColor3 = Color3.fromRGB(255, 255, 255)
 	numero.Text = ""
 	numero.Parent = marco
 
 	local borde = Instance.new("UIStroke")
-	borde.Thickness = 5
+	borde.Name = "Borde"
+	borde.Thickness = 4
 	borde.Color = Color3.fromRGB(8, 9, 12)
-	borde.Transparency = 0
 	borde.Parent = numero
 
 	local nivel = Instance.new("TextLabel")
 	nivel.Name = "Nivel"
-	nivel.AnchorPoint = Vector2.new(0.5, 0.5)
-	nivel.Position = UDim2.new(0.5, 0, 0.85, 0)
-	nivel.Size = UDim2.fromOffset(600, 24)
+	nivel.AnchorPoint = Vector2.new(0.5, 1)
+	nivel.Position = UDim2.new(0.5, 0, 1, 0)
+	nivel.Size = UDim2.fromOffset(400, 20)
 	nivel.BackgroundTransparency = 1
 	nivel.Font = Enum.Font.GothamBlack
-	nivel.TextSize = 16
+	nivel.TextSize = 18
 	nivel.TextColor3 = Color3.fromRGB(228, 233, 242)
 	nivel.Text = ""
 	nivel.Parent = marco
@@ -138,35 +201,43 @@ local function construir()
 	bordeNivel.Color = Color3.fromRGB(8, 9, 12)
 	bordeNivel.Parent = nivel
 
-	contenedor = marco
-	escala = uiEscala
-	etqNumero = numero
-	etqNivel = nivel
-end
-
-local function asegurar(): boolean
-	if contenedor and contenedor.Parent then
-		return true
-	end
-	construir()
-	return contenedor ~= nil
-end
-
-local function detenerSacudida()
-	if sacudiendo then
-		sacudiendo:Disconnect()
-		sacudiendo = nil
-	end
+	return {
+		marco = marco,
+		escala = uiEscala,
+		numero = numero,
+		borde = borde,
+		nivel = nivel,
+		bordeNivel = bordeNivel,
+	}
 end
 
 local function sacudir(marco: Frame, fuerza: number)
 	detenerSacudida()
-	local base = UDim2.new(0.5, 0, ALTURA, 0)
+	local baseY = -SEPARACION
 	sacudiendo = RunService.RenderStepped:Connect(function()
+		if not marco.Parent then
+			detenerSacudida()
+			return
+		end
 		local dx = (math.random() - 0.5) * 2 * fuerza
 		local dy = (math.random() - 0.5) * 2 * fuerza
-		marco.Position = UDim2.new(base.X.Scale, base.X.Offset + dx, base.Y.Scale, base.Y.Offset + dy)
+		marco.Position = UDim2.new(0.5, dx, 0.5, baseY + dy)
 	end)
+end
+
+-- Pone numero, color, tamano y sacudida segun el nivel que toca.
+local function aplicar(p: Piezas, n: number)
+	local nivel = nivelDe(n)
+	p.numero.Text = "x" .. tostring(n)
+	p.numero.TextSize = math.floor(nivel.tamano * ESCALA)
+	p.numero.TextColor3 = nivel.color
+	p.numero.TextTransparency = 0
+	p.borde.Thickness = math.max(3, nivel.tamano * ESCALA / 15)
+	p.borde.Transparency = 0
+	p.nivel.Text = nivel.etiqueta
+	p.nivel.TextTransparency = 0
+	p.bordeNivel.Transparency = 0
+	sacudir(p.marco, nivel.sacudida)
 end
 
 local function reproducirVoz(n: number)
@@ -190,6 +261,59 @@ local function reproducirVoz(n: number)
 	end)
 end
 
+-- Secuencia de escalas. La primera aparicion entra de mucho mas grande; una
+-- subida de numero solo da un golpe corto, para que se note sin parpadear.
+local function golpear(p: Piezas, mia: number, primera: boolean)
+	p.escala.Scale = primera and 0.3 or 0.82
+	local pasos = if primera
+		then {
+			{ escala = 1.22, tiempo = 0.12 },
+			{ escala = 0.96, tiempo = 0.08 },
+			{ escala = 1.04, tiempo = 0.06 },
+			{ escala = 1.00, tiempo = 0.06 },
+		}
+		else {
+			{ escala = 1.18, tiempo = 0.08 },
+			{ escala = 1.00, tiempo = 0.07 },
+		}
+	for _, paso in pasos do
+		if generacion ~= mia or not p.marco.Parent then
+			return false
+		end
+		TweenService:Create(
+			p.escala,
+			TweenInfo.new(paso.tiempo, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Scale = paso.escala }
+		):Play()
+		task.wait(paso.tiempo)
+	end
+	return generacion == mia and p.marco.Parent ~= nil
+end
+
+local function desvanecer(p: Piezas, mia: number)
+	detenerSacudida()
+	if not p.marco.Parent then
+		return
+	end
+	local info = TweenInfo.new(SEGUNDOS_SALIDA, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	TweenService:Create(p.marco, info, { Position = UDim2.new(0.5, 0, 0.5, -SEPARACION - 18) }):Play()
+	TweenService:Create(p.numero, info, { TextTransparency = 1 }):Play()
+	TweenService:Create(p.nivel, info, { TextTransparency = 1 }):Play()
+	TweenService:Create(p.borde, info, { Transparency = 1 }):Play()
+	TweenService:Create(p.bordeNivel, info, { Transparency = 1 }):Play()
+	task.wait(SEGUNDOS_SALIDA)
+	if generacion ~= mia then
+		return
+	end
+	local bill = p.marco.Parent
+	if bill then
+		bill:Destroy()
+	end
+	if piezas == p then
+		piezas = nil
+	end
+end
+
 -- ===================== API =====================
 
 -- Muestra el cartel para un combo de n donaciones. Con n menor que 2 no hace
@@ -198,95 +322,84 @@ function Combo.mostrar(n: number)
 	if type(n) ~= "number" or n < 2 then
 		return
 	end
-	if not asegurar() then
-		return
-	end
-	local marco = contenedor :: Frame
-	local uiEscala = escala :: UIScale
-	local numero = etqNumero :: TextLabel
-	local nivelEtq = etqNivel :: TextLabel
 
 	generacion += 1
 	local mia = generacion
-
-	local nivel = nivelDe(n)
-	numero.Text = "x" .. tostring(n)
-	numero.TextSize = nivel.tamano
-	numero.TextColor3 = nivel.color
-	numero.TextTransparency = 0
-	nivelEtq.Text = nivel.etiqueta
-	nivelEtq.TextTransparency = 0
-
-	local borde = numero:FindFirstChildOfClass("UIStroke")
-	if borde then
-		borde.Transparency = 0
-		borde.Thickness = math.max(4, nivel.tamano / 13)
-	end
-	local bordeNivel = nivelEtq:FindFirstChildOfClass("UIStroke")
-	if bordeNivel then
-		bordeNivel.Transparency = 0
-	end
-
-	marco.Position = UDim2.new(0.5, 0, ALTURA, 0)
-	marco.Visible = true
-	uiEscala.Scale = 0.3
-
-	reproducirVoz(n)
-	sacudir(marco, nivel.sacudida)
+	numeroActual = n
+	persistente = n >= PERSISTE_DESDE
 
 	task.spawn(function()
-		-- Entrada: se pasa de grande, rebota y se asienta.
-		local pasos = {
-			{ escala = 1.22, tiempo = 0.12 },
-			{ escala = 0.96, tiempo = 0.08 },
-			{ escala = 1.04, tiempo = 0.06 },
-			{ escala = 1.00, tiempo = 0.06 },
-		}
-		for _, paso in pasos do
-			if generacion ~= mia then
+		local primera = not vivas()
+		if primera then
+			local parte = esperarParte(mia)
+			if not parte or generacion ~= mia then
 				return
 			end
-			TweenService:Create(
-				uiEscala,
-				TweenInfo.new(paso.tiempo, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ Scale = paso.escala }
-			):Play()
-			task.wait(paso.tiempo)
+			piezas = construir(parte)
+		end
+		local p = piezas
+		if not p or generacion ~= mia then
+			return
 		end
 
+		aplicar(p, n)
+		reproducirVoz(n)
+		if not golpear(p, mia, primera) then
+			return
+		end
+
+		-- Desde PERSISTE_DESDE no se va solo: lo baja el vigilante cuando
+		-- termina la donacion.
+		if persistente then
+			return
+		end
 		task.wait(SEGUNDOS_QUIETO)
 		if generacion ~= mia then
 			return
 		end
-
-		-- Salida: sube un poco y se desvanece.
-		detenerSacudida()
-		local info = TweenInfo.new(SEGUNDOS_SALIDA, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		TweenService:Create(marco, info, { Position = UDim2.new(0.5, 0, ALTURA, -18) }):Play()
-		TweenService:Create(numero, info, { TextTransparency = 1 }):Play()
-		TweenService:Create(nivelEtq, info, { TextTransparency = 1 }):Play()
-		if borde then
-			TweenService:Create(borde, info, { Transparency = 1 }):Play()
-		end
-		if bordeNivel then
-			TweenService:Create(bordeNivel, info, { Transparency = 1 }):Play()
-		end
-
-		task.wait(SEGUNDOS_SALIDA)
-		if generacion == mia then
-			marco.Visible = false
-		end
+		desvanecer(p, mia)
 	end)
 end
 
--- Corta lo que haya en pantalla sin animacion. Para cuando se termina el
--- movimiento o Mai muere a mitad de una racha.
+-- Baja el cartel con su animacion de salida.
 function Combo.ocultar()
 	generacion += 1
+	local mia = generacion
+	persistente = false
+	numeroActual = 0
+	local p = piezas
+	piezas = nil
 	detenerSacudida()
-	if contenedor and contenedor.Parent then
-		contenedor.Visible = false
+	if not p then
+		return
 	end
+	task.spawn(function()
+		desvanecer(p, mia)
+	end)
 end
+
+-- Vigilante del cartel persistente. Baja el combo cuando termina la donacion,
+-- y lo vuelve a colgar si la mascota fue reemplazada mientras estaba arriba.
+-- Va aca y no en el LocalScript a proposito: el mismo calculo repetido en
+-- varios sitios del LocalScript ya nos costo tres bugs, y asi no hay ningun
+-- punto que haya que acordarse de enganchar.
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		if persistente then
+			if not Estado.isMoving then
+				Combo.ocultar()
+			elseif not vivas() then
+				local parte = parteDe(Estado.esferaActual)
+				if parte then
+					local p = construir(parte)
+					piezas = p
+					aplicar(p, numeroActual)
+					p.escala.Scale = 1
+				end
+			end
+		end
+	end
+end)
 
 return Combo
