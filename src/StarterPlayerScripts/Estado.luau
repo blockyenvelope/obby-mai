@@ -26,6 +26,11 @@ Estado.siguienteTipoForzado = nil
 -- Mascota de empuje que esta viva ahora. La usa el vigilante que rota el
 -- nombre del donante cuando varias donaciones del mismo tipo se acumulan.
 Estado.esferaActual = nil
+-- Las dos mascotas de un choque con barra. Cada lado lleva su propio cartel de
+-- combo y se cuelga de la suya, asi que hay que poder llegar a ellas desde
+-- donde se cuentan las donaciones.
+Estado.mascotaTugPerro = nil
+Estado.mascotaTugGato = nil
 
 -- ===================== Wins =====================
 

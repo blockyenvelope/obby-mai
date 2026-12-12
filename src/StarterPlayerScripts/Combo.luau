@@ -14,7 +14,10 @@
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
+local Players = game:GetService("Players")
+
 local Estado = require(script.Parent:WaitForChild("Estado"))
+local jugador = Players.LocalPlayer
 
 -- ===================== Ajustes =====================
 
@@ -78,13 +81,44 @@ type Piezas = {
 
 local Combo = {}
 
--- Cada vez que se muestra un combo nuevo sube. Lo que quedo del combo viejo
--- compara contra esto y se corta solo, en vez de pelear por el cartel.
-local generacion = 0
-local sacudiendo: RBXScriptConnection? = nil
-local piezas: Piezas? = nil
-local numeroActual = 0
-local persistente = false
+-- Una ranura es un cartel independiente, con su propia cuenta y su propia
+-- mascota. "principal" es el de siempre, el de la mascota que empuja. En un
+-- choque hay dos peleando a la vez, asi que cada lado lleva el suyo: el de la
+-- 3 y la 4 sobre el perro, el de la 8 y la 9 sobre el gato, sin mezclarse.
+--
+-- generacion: sube con cada combo nuevo de ESA ranura. Lo que quedo del combo
+-- viejo compara contra ella y se corta solo, en vez de pelear por el cartel.
+type Ranura = {
+	nombre: string,
+	generacion: number,
+	sacudiendo: RBXScriptConnection?,
+	piezas: Piezas?,
+	numeroActual: number,
+	persistente: boolean,
+	modelo: Instance?,
+}
+
+local RANURA_POR_DEFECTO = "principal"
+local ranuras: { [string]: Ranura } = {}
+
+local function ranuraDe(nombre: string?): Ranura
+	local clave = nombre or RANURA_POR_DEFECTO
+	local existente = ranuras[clave]
+	if existente then
+		return existente
+	end
+	local nueva: Ranura = {
+		nombre = clave,
+		generacion = 0,
+		sacudiendo = nil,
+		piezas = nil,
+		numeroActual = 0,
+		persistente = false,
+		modelo = nil,
+	}
+	ranuras[clave] = nueva
+	return nueva
+end
 
 local function nivelDe(n: number): Nivel
 	for _, nivel in NIVELES do
@@ -95,16 +129,16 @@ local function nivelDe(n: number): Nivel
 	return NIVELES[#NIVELES]
 end
 
-local function detenerSacudida()
-	if sacudiendo then
-		sacudiendo:Disconnect()
-		sacudiendo = nil
+local function detenerSacudida(r: Ranura)
+	if r.sacudiendo then
+		r.sacudiendo:Disconnect()
+		r.sacudiendo = nil
 	end
 end
 
 -- El cartel sigue en pie? Muere junto con la mascota a la que esta colgado.
-local function vivas(): boolean
-	local p = piezas
+local function vivas(r: Ranura): boolean
+	local p = r.piezas
 	return p ~= nil and p.marco.Parent ~= nil
 end
 
@@ -120,32 +154,51 @@ local function parteDe(modelo: Instance?): BasePart?
 	return modelo:FindFirstChildWhichIsA("BasePart", true)
 end
 
+-- De donde colgarse cuando no hay ninguna mascota. Sin esto, una racha de
+-- donaciones chicas no se veria nunca: cada una termina su movimiento antes de
+-- que llegue la siguiente, asi que en el momento de mostrar el cartel no hay
+-- mascota a la que agarrarse.
+local function parteDeMai(): BasePart?
+	local pj = jugador.Character
+	if not pj then
+		return nil
+	end
+	local parte = pj:FindFirstChild("Head") or pj:FindFirstChild("HumanoidRootPart")
+	if parte and parte:IsA("BasePart") then
+		return parte
+	end
+	return nil
+end
+
 -- Espera a que haya una mascota viva, hasta el limite.
-local function esperarParte(mia: number): BasePart?
+local function esperarParte(r: Ranura, mia: number): BasePart?
 	local limite = os.clock() + SEGUNDOS_ESPERA_MASCOTA
 	while true do
-		if generacion ~= mia then
+		if r.generacion ~= mia then
 			return nil
 		end
-		local parte = parteDe(Estado.esferaActual)
+		local parte = parteDe(r.modelo or Estado.esferaActual)
 		if parte then
 			return parte
 		end
 		if os.clock() >= limite then
-			return nil
+			-- La ranura con mascota propia (las del choque) espera a la suya y a
+			-- ninguna otra. La principal se cuelga de Mai antes que no verse.
+			return (r.modelo == nil) and parteDeMai() or nil
 		end
 		task.wait()
 	end
 end
 
-local function construir(parte: BasePart): Piezas
-	local viejo = parte:FindFirstChild("ComboGui")
+local function construir(parte: BasePart, r: Ranura): Piezas
+	local nombreGui = "ComboGui_" .. r.nombre
+	local viejo = parte:FindFirstChild(nombreGui)
 	if viejo then
 		viejo:Destroy()
 	end
 
 	local bill = Instance.new("BillboardGui")
-	bill.Name = "ComboGui"
+	bill.Name = nombreGui
 	bill.Size = UDim2.fromOffset(400, 220)
 	bill.StudsOffset = Vector3.new(0, ALTURA_STUDS, 0)
 	bill.AlwaysOnTop = true
@@ -211,12 +264,12 @@ local function construir(parte: BasePart): Piezas
 	}
 end
 
-local function sacudir(marco: Frame, fuerza: number)
-	detenerSacudida()
+local function sacudir(r: Ranura, marco: Frame, fuerza: number)
+	detenerSacudida(r)
 	local baseY = -SEPARACION
-	sacudiendo = RunService.RenderStepped:Connect(function()
+	r.sacudiendo = RunService.RenderStepped:Connect(function()
 		if not marco.Parent then
-			detenerSacudida()
+			detenerSacudida(r)
 			return
 		end
 		local dx = (math.random() - 0.5) * 2 * fuerza
@@ -226,7 +279,7 @@ local function sacudir(marco: Frame, fuerza: number)
 end
 
 -- Pone numero, color, tamano y sacudida segun el nivel que toca.
-local function aplicar(p: Piezas, n: number)
+local function aplicar(r: Ranura, p: Piezas, n: number)
 	local nivel = nivelDe(n)
 	p.numero.Text = "x" .. tostring(n)
 	p.numero.TextSize = math.floor(nivel.tamano * ESCALA)
@@ -237,7 +290,7 @@ local function aplicar(p: Piezas, n: number)
 	p.nivel.Text = nivel.etiqueta
 	p.nivel.TextTransparency = 0
 	p.bordeNivel.Transparency = 0
-	sacudir(p.marco, nivel.sacudida)
+	sacudir(r, p.marco, nivel.sacudida)
 end
 
 local function reproducirVoz(n: number)
@@ -263,7 +316,7 @@ end
 
 -- Secuencia de escalas. La primera aparicion entra de mucho mas grande; una
 -- subida de numero solo da un golpe corto, para que se note sin parpadear.
-local function golpear(p: Piezas, mia: number, primera: boolean)
+local function golpear(r: Ranura, p: Piezas, mia: number, primera: boolean)
 	p.escala.Scale = primera and 0.3 or 0.82
 	local pasos = if primera
 		then {
@@ -277,7 +330,7 @@ local function golpear(p: Piezas, mia: number, primera: boolean)
 			{ escala = 1.00, tiempo = 0.07 },
 		}
 	for _, paso in pasos do
-		if generacion ~= mia or not p.marco.Parent then
+		if r.generacion ~= mia or not p.marco.Parent then
 			return false
 		end
 		TweenService:Create(
@@ -287,11 +340,11 @@ local function golpear(p: Piezas, mia: number, primera: boolean)
 		):Play()
 		task.wait(paso.tiempo)
 	end
-	return generacion == mia and p.marco.Parent ~= nil
+	return r.generacion == mia and p.marco.Parent ~= nil
 end
 
-local function desvanecer(p: Piezas, mia: number)
-	detenerSacudida()
+local function desvanecer(r: Ranura, p: Piezas, mia: number)
+	detenerSacudida(r)
 	if not p.marco.Parent then
 		return
 	end
@@ -302,15 +355,15 @@ local function desvanecer(p: Piezas, mia: number)
 	TweenService:Create(p.borde, info, { Transparency = 1 }):Play()
 	TweenService:Create(p.bordeNivel, info, { Transparency = 1 }):Play()
 	task.wait(SEGUNDOS_SALIDA)
-	if generacion ~= mia then
+	if r.generacion ~= mia then
 		return
 	end
 	local bill = p.marco.Parent
 	if bill then
 		bill:Destroy()
 	end
-	if piezas == p then
-		piezas = nil
+	if r.piezas == p then
+		r.piezas = nil
 	end
 end
 
@@ -318,64 +371,92 @@ end
 
 -- Muestra el cartel para un combo de n donaciones. Con n menor que 2 no hace
 -- nada: una donacion sola no es combo.
-function Combo.mostrar(n: number)
+--
+-- nombreRanura: que cartel es. Sin nada, el de siempre. "perro" y "gato" son
+-- los dos lados de un choque, cada uno con su cuenta.
+-- modelo: de que mascota colgarse. Sin nada, de la que este empujando.
+function Combo.mostrar(n: number, nombreRanura: string?, modelo: Instance?)
 	if type(n) ~= "number" or n < 2 then
 		return
 	end
 
-	generacion += 1
-	local mia = generacion
-	numeroActual = n
-	persistente = n >= PERSISTE_DESDE
+	local r = ranuraDe(nombreRanura)
+	-- La mascota se asigna siempre, incluso nil: nil quiere decir "la que este
+	-- empujando, o Mai si no hay ninguna". Si se guardara la anterior, un cartel
+	-- seguiria colgado de la mascota de una pelea que ya termino.
+	if r.modelo ~= modelo and r.piezas then
+		-- Cambio de mascota: el cartel viejo colgaba de la anterior, asi que se
+		-- tira y se rehace sobre la nueva en vez de quedarse en el aire.
+		local bill = r.piezas.marco.Parent
+		if bill then
+			bill:Destroy()
+		end
+		r.piezas = nil
+	end
+	r.modelo = modelo
+	r.generacion += 1
+	local mia = r.generacion
+	r.numeroActual = n
+	r.persistente = n >= PERSISTE_DESDE
 
 	task.spawn(function()
-		local primera = not vivas()
+		local primera = not vivas(r)
 		if primera then
-			local parte = esperarParte(mia)
-			if not parte or generacion ~= mia then
+			local parte = esperarParte(r, mia)
+			if not parte or r.generacion ~= mia then
 				return
 			end
-			piezas = construir(parte)
+			r.piezas = construir(parte, r)
 		end
-		local p = piezas
-		if not p or generacion ~= mia then
+		local p = r.piezas
+		if not p or r.generacion ~= mia then
 			return
 		end
 
-		aplicar(p, n)
+		aplicar(r, p, n)
 		reproducirVoz(n)
-		if not golpear(p, mia, primera) then
+		if not golpear(r, p, mia, primera) then
 			return
 		end
 
 		-- Desde PERSISTE_DESDE no se va solo: lo baja el vigilante cuando
 		-- termina la donacion.
-		if persistente then
+		if r.persistente then
 			return
 		end
 		task.wait(SEGUNDOS_QUIETO)
-		if generacion ~= mia then
+		if r.generacion ~= mia then
 			return
 		end
-		desvanecer(p, mia)
+		desvanecer(r, p, mia)
 	end)
 end
 
 -- Baja el cartel con su animacion de salida.
-function Combo.ocultar()
-	generacion += 1
-	local mia = generacion
-	persistente = false
-	numeroActual = 0
-	local p = piezas
-	piezas = nil
-	detenerSacudida()
+function Combo.ocultar(nombreRanura: string?)
+	local r = ranuraDe(nombreRanura)
+	r.generacion += 1
+	local mia = r.generacion
+	r.persistente = false
+	r.numeroActual = 0
+	r.modelo = nil
+	local p = r.piezas
+	r.piezas = nil
+	detenerSacudida(r)
 	if not p then
 		return
 	end
 	task.spawn(function()
-		desvanecer(p, mia)
+		desvanecer(r, p, mia)
 	end)
+end
+
+-- Baja todos los carteles. Para cuando termina una pelea y hay que limpiar los
+-- dos lados sin tener que acordarse de cuales habia.
+function Combo.ocultarTodo()
+	for nombre in ranuras do
+		Combo.ocultar(nombre)
+	end
 end
 
 -- Vigilante del cartel persistente. Baja el combo cuando termina la donacion,
@@ -386,16 +467,21 @@ end
 task.spawn(function()
 	while true do
 		task.wait(0.1)
-		if persistente then
-			if not Estado.isMoving then
-				Combo.ocultar()
-			elseif not vivas() then
-				local parte = parteDe(Estado.esferaActual)
-				if parte then
-					local p = construir(parte)
-					piezas = p
-					aplicar(p, numeroActual)
-					p.escala.Scale = 1
+		for _, r in ranuras do
+			if r.persistente then
+				if not Estado.isMoving then
+					Combo.ocultar(r.nombre)
+				elseif not vivas(r) then
+					local parte = parteDe(r.modelo or Estado.esferaActual)
+					if not parte and r.modelo == nil then
+						parte = parteDeMai()
+					end
+					if parte then
+						local p = construir(parte, r)
+						r.piezas = p
+						aplicar(r, p, r.numeroActual)
+						p.escala.Scale = 1
+					end
 				end
 			end
 		end

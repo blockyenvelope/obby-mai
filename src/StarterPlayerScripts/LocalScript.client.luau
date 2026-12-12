@@ -408,6 +408,94 @@ local function acumularEnVuelo(cantidadAbs, nombre)
 	end
 end
 
+-- Las ocho ramas que le suman poder a una pelea en curso (las donaciones 3, 4,
+-- 8 y 9, cada una por el teclado y por el evento del servidor) eran ocho copias
+-- de las mismas cinco lineas. Ahora pasan todas por aca: lo que se agregue
+-- queda en los ocho casos de una, sin que se pueda olvidar en ninguno.
+-- En una pelea hay dos rachas, una por lado, y cada cartel cuelga de su propia
+-- mascota: las 3 y 4 sobre el perro, las 8 y 9 sobre el gato. Arrancan en 1
+-- porque la donacion que armo la pelea ya cuenta, asi que la siguiente del
+-- mismo lado muestra x2.
+local comboTugPerro = 1
+local comboTugGato = 1
+-- Marca que la pelea en curso lleva un combo por lado, para que al terminar se
+-- sepa que hay que pasarle la racha al ganador.
+local comboChoqueActivo = false
+local function sumarPoderTug(lado, cantidad, donante)
+	if lado == "perro" then
+		tugDogPower = tugDogPower + cantidad
+		if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
+		table.insert(tugDogQueue, {donante = donante or "", cantidad = cantidad})
+		if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+		comboTugPerro += 1
+		Combo.mostrar(comboTugPerro, "perro", Estado.mascotaTugPerro)
+	else
+		tugCatPower = tugCatPower + cantidad
+		if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
+		table.insert(tugCatQueue, {donante = donante or "", cantidad = cantidad})
+		if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+		comboTugGato += 1
+		Combo.mostrar(comboTugGato, "gato", Estado.mascotaTugGato)
+	end
+end
+
+-- Donaciones chicas (1, 2, 6 y 7): no se suman en vuelo, cada una arranca su
+-- propio movimiento, asi que comboActual no las cuenta nunca. Llevan su racha
+-- aparte y el cartel recien sale cuando pasa de COMBO_CHICAS_MINIMO seguidas.
+local COMBO_CHICAS_MINIMO = 10
+-- La racha se corta por tiempo, no por "termino el movimiento". Cada +3 son
+-- tres pasos y termina antes de que llegue la siguiente donacion, asi que
+-- atarla al movimiento ponia la cuenta en cero cada vez y el cartel no salia
+-- nunca, ni con treinta donaciones seguidas.
+local COMBO_CHICAS_SEGUNDOS = 8
+-- Una racha por lado: las que suben (1 y 2) y las que bajan (6 y 7). Si se
+-- cruzan en un choque, cada una lleva su cuenta y su cartel sobre su propia
+-- mascota, en vez de pelearse por uno solo. Las ranuras son aparte de las del
+-- choque con barra para que no se tapen entre ellas.
+local comboChicas = {arriba = 0, abajo = 0}
+local comboChicasUltima = {arriba = 0, abajo = 0}
+local RANURA_CHICA = {arriba = "chica-arriba", abajo = "chica-abajo"}
+-- El teclado llama a las donaciones por su accion y el servidor por su numero.
+-- Son las mismas cuatro, asi que una tabla las empareja y la cuenta sale igual
+-- se mande desde donde se mande.
+local ACCION_A_DONACION = {pos3 = 1, pos30 = 2, neg3 = 6, neg30 = 7}
+local LADO_CHICA = {[1] = "arriba", [2] = "arriba", [6] = "abajo", [7] = "abajo"}
+local function contarDonacionChica(teclaNum)
+	local lado = LADO_CHICA[teclaNum]
+	if not lado then
+		-- Cualquier otra donacion corta las dos rachas, y baja sus carteles para
+		-- que no queden flotando sobre el combo de la donacion nueva.
+		for cual, cuenta in comboChicas do
+			if cuenta > 0 then
+				comboChicas[cual] = 0
+				Combo.ocultar(RANURA_CHICA[cual])
+			end
+		end
+		return
+	end
+	local ahora = os.clock()
+	if comboChicas[lado] > 0 and (ahora - comboChicasUltima[lado]) > COMBO_CHICAS_SEGUNDOS then
+		comboChicas[lado] = 0
+	end
+	comboChicasUltima[lado] = ahora
+	comboChicas[lado] += 1
+	if comboChicas[lado] > COMBO_CHICAS_MINIMO then
+		-- En un choque cada lado tiene su mascota. Fuera de un choque va nil, que
+		-- quiere decir "la que este empujando, o Mai si no hay ninguna".
+		-- Explicito a proposito: con "a and b or c", si b es nil se cuela c, y aca
+		-- b es nil justo cuando no hay pelea. Eso pondria el cartel en el otro lado.
+		local mascota = Estado.mascotaTugGato
+		if lado == "arriba" then
+			mascota = Estado.mascotaTugPerro
+		end
+		Combo.mostrar(comboChicas[lado], RANURA_CHICA[lado], mascota)
+	end
+	if DIAG_VUELO then
+		print(string.format("[CHICA] donacion=%s lado=%s racha=%d (el cartel sale desde %d)",
+			tostring(teclaNum), lado, comboChicas[lado], COMBO_CHICAS_MINIMO + 1))
+	end
+end
+
 -- A quien le toca el credito segun los movimientos que faltan. Los tramos se
 -- consumen en orden de llegada, asi que se cuenta desde el final hacia atras.
 local function nombreDelTramoActual(restantes)
@@ -2638,6 +2726,23 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	end
 
 	-- Velocidad de consumo = la misma que la donacion mas chica
+	-- Las dos mascotas de la pelea, repartidas por lado, para los carteles de
+	-- combo: las donaciones que suben van sobre una y las que bajan sobre la
+	-- otra. Vale para los cuatro tipos de choque, con barra o sin ella; antes
+	-- solo las de 80 y 300 las publicaban y por eso un choque de 3 o de 30
+	-- dejaba a los dos lados compartiendo un unico cartel.
+	if esChoque300 then
+		Estado.mascotaTugPerro, Estado.mascotaTugGato = choqueIggy, choqueBingus
+	elseif esChoque80 then
+		Estado.mascotaTugPerro, Estado.mascotaTugGato = choquePerro, choqueKitty
+	elseif esChoque30 then
+		Estado.mascotaTugPerro, Estado.mascotaTugGato = choqueBachichas, choqueMinecats
+	elseif stepOriginal > 0 then
+		Estado.mascotaTugPerro, Estado.mascotaTugGato = esferaOriginal, esferaRival
+	else
+		Estado.mascotaTugPerro, Estado.mascotaTugGato = esferaRival, esferaOriginal
+	end
+
 	local cantidadMenor = math.min(movRestantesOriginal, movRestantesRival)
 	local durationPerConsume = calcularDuracion(cantidadMenor)
 	-- TUG OF WAR: para choque 300, velocidad fija rapida 0.02s
@@ -2651,6 +2756,18 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		tugCatPower = catPowerInicial
 		tugMaxAlcanzado = math.max(dogPowerInicial, catPowerInicial)
 		tugOfWarActivo = true
+		-- Las rachas no arrancan de cero: el lado que ya venia moviendose entra
+		-- con la que traia, y el que provoco el choque con 1, su primera donacion.
+		-- Asi el numero que se ve en la pelea sigue al que se veia antes.
+		if stepOriginal > 0 then
+			comboTugPerro, comboTugGato = math.max(comboActual, 1), 1
+		else
+			comboTugPerro, comboTugGato = 1, math.max(comboActual, 1)
+		end
+		comboChoqueActivo = true
+		-- Abajo el cartel de la caminata: su mascota acaba de morir y los de la
+		-- pelea ocupan ese lugar.
+		Combo.ocultar()
 		local nombreDogInicial = stepOriginal > 0 and (nombreOriginal or "") or (choqueNombreRival or "")
 		local nombreCatInicial = stepOriginal < 0 and (nombreOriginal or "") or (choqueNombreRival or "")
 		tugDogQueue = {{donante = nombreDogInicial, cantidad = dogPowerInicial}}
@@ -2674,6 +2791,10 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 	-- mascotas para que la usen tanto el 300 (Iggy/Bingus) como el 80
 	-- (PerroBonito/HelloKitty).
 	local function consumirTug(mascotaDog, mascotaCat)
+		-- Cada cartel de combo se cuelga de la mascota de su lado, y esas viven
+		-- aca dentro. Se publican para que quien cuenta las donaciones las alcance.
+		Estado.mascotaTugPerro = mascotaDog
+		Estado.mascotaTugGato = mascotaCat
 		-- TUG OF WAR: decrementar 1 por tick (las donaciones que lleguen suman externamente)
 		tugDogPower = math.max(0, tugDogPower - 1)
 		tugCatPower = math.max(0, tugCatPower - 1)
@@ -2800,12 +2921,20 @@ local function ejecutarChoque(hrp, esferaOriginal, stepOriginal, movRestantesOri
 		tugDogPower = 0
 		tugCatPower = 0
 		if tugFrame then tugFrame.Visible = false end
+		Combo.ocultar("perro")
+		Combo.ocultar("gato")
+		Estado.mascotaTugPerro = nil
+		Estado.mascotaTugGato = nil
 	end
 	if esChoque30 then
 		tugOfWarActivo = false
 		tugDogPower = 0
 		tugCatPower = 0
 		if tugFrame then tugFrame.Visible = false end
+		Combo.ocultar("perro")
+		Combo.ocultar("gato")
+		Estado.mascotaTugPerro = nil
+		Estado.mascotaTugGato = nil
 	end
 	if esChoque30 then
 		-- Destruir toda la visual del choque 30
@@ -3055,6 +3184,28 @@ end
 local ejecutarChoqueCrudo = ejecutarChoque
 ejecutarChoque = function(...)
 	local resultado, esferaGanadora, rainbowGanador = ejecutarChoqueCrudo(...)
+	-- Se acabo la pelea: esas mascotas estan por morir, asi que nadie mas debe
+	-- colgarse de ellas. Va aca y no en cada salida del choque, que son varias.
+	Estado.mascotaTugPerro = nil
+	Estado.mascotaTugGato = nil
+	Combo.ocultar("chica-arriba")
+	Combo.ocultar("chica-abajo")
+	-- El ganador se lleva la racha que acumulo en la pelea al movimiento que
+	-- sigue, en vez de que el combo vuelva al numero de antes del choque. Se mira
+	-- el resultado crudo, antes de sumarle lo que llego en vuelo: eso ya es del
+	-- ganador y no cambia quien gano. Y se vuelve a mostrar aca porque si no, el
+	-- cartel no reaparece hasta la proxima donacion.
+	if comboChoqueActivo then
+		comboChoqueActivo = false
+		if resultado > 0 then
+			comboActual = comboTugPerro
+		elseif resultado < 0 then
+			comboActual = comboTugGato
+		end
+		if resultado ~= 0 then
+			Combo.mostrar(comboActual)
+		end
+	end
 	if sumaEnVuelo > 0 then
 		local direccion = sumaDireccion ~= 0 and sumaDireccion or 1
 		local aporte = sumaEnVuelo * direccion
@@ -8920,6 +9071,10 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 	if not accion then return end
 
+	-- La misma cuenta que en las donaciones de verdad, asi se puede probar con
+	-- las teclas. Las que no son chicas mandan 0 y cortan la racha, igual que alla.
+	contarDonacionChica(ACCION_A_DONACION[accion] or 0)
+
 	if DIAG_VUELO then
 		print(string.format("[VUELO] TECLA %s isMoving=%s dir=%s restantes=%s orig=%s tramos=%d tug=%s choque=%s",
 			tostring(accion), tostring(Estado.isMoving), tostring(currentDirection),
@@ -8953,10 +9108,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugDogPower = tugDogPower + 80
-			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
-			table.insert(tugDogQueue, {donante = nombreDonante or "", cantidad = 80})
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+			sumarPoderTug("perro", 80, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
@@ -8978,10 +9130,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	elseif accion == "pos300" then
 		-- Si hay tug of war 300 activo, sumar al Dog Power en vez de choque encadenado
 		if tugOfWarActivo then
-			tugDogPower = tugDogPower + 300
-			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
-			table.insert(tugDogQueue, {donante = nombreDonante or "", cantidad = 300})
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+			sumarPoderTug("perro", 300, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) then
 				choqueActivo = true
@@ -9032,10 +9181,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugCatPower = tugCatPower + 80
-			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
-			table.insert(tugCatQueue, {donante = nombreDonante or "", cantidad = 80})
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+			sumarPoderTug("gato", 80, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
@@ -9057,10 +9203,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	elseif accion == "neg300" then
 		-- Si hay tug of war 300 activo, sumar al Cat Power en vez de choque encadenado
 		if tugOfWarActivo then
-			tugCatPower = tugCatPower + 300
-			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
-			table.insert(tugCatQueue, {donante = nombreDonante or "", cantidad = 300})
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+			sumarPoderTug("gato", 300, nombreDonante)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) then
 				choqueActivo = true
@@ -9160,6 +9303,9 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 	if _G.agregarColaVisual then
 		_G.agregarColaVisual(teclaNum, nombre)
 	end
+	-- Va aca arriba a proposito: cuenta la donacion antes de cualquier rama, asi
+	-- la racha no depende de que Mai este quieta, caminando, en conteo o peleando.
+	contarDonacionChica(teclaNum)
 	-- Si Mai está en conteo final O en cooldown post-win, encolar para procesar después del teleport
 	if Estado.enConteoFinal or Estado.winCooldown then
 		if teclaNum == 3 then
@@ -9217,10 +9363,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugDogPower = tugDogPower + 80
-			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
-			table.insert(tugDogQueue, {donante = nombre or "", cantidad = 80})
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+			sumarPoderTug("perro", 80, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -80 then
 				choqueActivo = true
@@ -9243,10 +9386,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugDogPower = tugDogPower + 300
-			if tugDogPower > tugMaxAlcanzado then tugMaxAlcanzado = tugDogPower end
-			table.insert(tugDogQueue, {donante = nombre or "", cantidad = 300})
-			if tugDogLabel then tugDogLabel.Text = "Dog Power: " .. tugDogPower end
+			sumarPoderTug("perro", 300, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -300 then
 				choqueActivo = true
@@ -9269,10 +9409,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugCatPower = tugCatPower + 80
-			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
-			table.insert(tugCatQueue, {donante = nombre or "", cantidad = 80})
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+			sumarPoderTug("gato", 80, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 80 then
 				choqueActivo = true
@@ -9295,10 +9432,7 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		-- Con barra activa la donacion entra a la pelea en curso sumando poder a
 		-- su lado, en vez de encadenar otro choque con mascota nueva.
 		if tugOfWarActivo then
-			tugCatPower = tugCatPower + 300
-			if tugCatPower > tugMaxAlcanzado then tugMaxAlcanzado = tugCatPower end
-			table.insert(tugCatQueue, {donante = nombre or "", cantidad = 300})
-			if tugCatLabel then tugCatLabel.Text = "Cat Power: " .. tugCatPower end
+			sumarPoderTug("gato", 300, nombre)
 		elseif Estado.isMoving then
 			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 300 then
 				choqueActivo = true
