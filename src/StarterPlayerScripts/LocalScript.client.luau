@@ -1304,6 +1304,15 @@ local GNARPY_SEG_TRAZO = 0.5     -- segundos de cada diagonal de la primera X
 local GNARPY_SEG_SALTO = 0.26    -- segundos del salto entre una diagonal y la otra
 local GNARPY_SEG_ACERCARSE = 0.45 -- lo que tarda en alejarse del frente a la primera X
 local GNARPY_SEG_GIRO = 0.22     -- lo que tarda en volver a mirar a la camara al final
+-- Regreso al spawn: en vez de ir derecho por el centro, sale por un costado de
+-- las plataformas y vuelve por fuera, con la camara montada detras de la cabeza.
+local GNARPY_SEG_VUELTA = 4      -- lo que dura el viaje de vuelta
+local GNARPY_LADO_OFFSET = 70    -- cuanto se aparta del eje del recorrido
+local GNARPY_LADO = 1            -- 1 o -1 para elegir por que costado pasa
+local GNARPY_VUELTA_ALTO = 25    -- cuanto sube la curva en el camino
+local GNARPY_CAM_ATRAS = 7       -- camara detras del gato
+local GNARPY_CAM_ALTO = 2.5      -- y un poco mas arriba, para que se vea la cabeza
+local GNARPY_CAM_MIRAR = 25      -- a que distancia adelante apunta la camara
 -- Cada entrada es una X. El centro y el radio van en fracciones de pantalla:
 -- 0,0 es el medio y 1 es el borde de la pantalla. Un radio mayor que 1 hace que
 -- la X se pase del borde, o sea que el gato entre y salga de cuadro; menor que 1
@@ -1506,23 +1515,60 @@ donacionQuitarWin = function(nombreQuitar, cantidadWins)
 	if clonGnarpy and spawnLocation then
 		local posGnarpy = clonGnarpy:GetPivot().Position
 		local posSpawn = spawnLocation.Position + Vector3.new(0, 20, 0)
-		local volarTotal = 3
+		local volarTotal = GNARPY_SEG_VUELTA
 		local volarInicio = tick()
 
+		-- El costado: perpendicular horizontal al eje que va de Mai al spawn. Los
+		-- dos puntos de control de la curva se corren hacia alla, asi el vuelo se
+		-- abre por fuera de las plataformas en vez de pasar por el centro.
+		local hacia = posSpawn - posGnarpy
+		local horizontal = Vector3.new(hacia.X, 0, hacia.Z)
+		local lateral
+		if horizontal.Magnitude > 1 then
+			lateral = Vector3.new(-horizontal.Z, 0, horizontal.X).Unit
+		else
+			lateral = Vector3.new(1, 0, 0)
+		end
+		lateral = lateral * (GNARPY_LADO_OFFSET * GNARPY_LADO)
+		local subida = Vector3.new(0, GNARPY_VUELTA_ALTO, 0)
+		local control1 = posGnarpy + lateral + subida
+		local control2 = posSpawn + lateral + subida
+
+		-- Bezier cubica: la curva pasa por los extremos y se arquea hacia los
+		-- controles sin tocarlos, que es justo la panza hacia afuera que queremos.
+		local function curva(t)
+			local u = 1 - t
+			return posGnarpy * (u * u * u)
+				+ control1 * (3 * u * u * t)
+				+ control2 * (3 * u * t * t)
+				+ posSpawn * (t * t * t)
+		end
+
+		-- La camara va montada: detras y un poco arriba del gato, mirando hacia
+		-- donde vuela. Se ve la cabeza abajo en el cuadro, como si fueramos arriba.
+		-- dirVuelo lo actualiza el bucle y la camara lo lee en cada frame.
+		local dirVuelo = horizontal.Magnitude > 1 and horizontal.Unit or Vector3.new(0, 0, -1)
 		local gnarpyCamConnection = RunService.RenderStepped:Connect(function()
 			local gnarpyPos = clonGnarpy:GetPivot().Position
-			local camPos = gnarpyPos + (camaraRight * 15) + Vector3.new(0, 10, 0) + (camaraLook * -10)
-			camera.CFrame = CFrame.new(camPos, gnarpyPos + Vector3.new(0, 2, 0))
+			local camPos = gnarpyPos
+				- dirVuelo * GNARPY_CAM_ATRAS
+				+ Vector3.new(0, GNARPY_CAM_ALTO, 0)
+			camera.CFrame = CFrame.lookAt(camPos, gnarpyPos + dirVuelo * GNARPY_CAM_MIRAR)
 		end)
 
+		local posAnterior = posGnarpy
 		while true do
 			local elapsed = tick() - volarInicio
 			local alpha = math.min(elapsed / volarTotal, 1)
-			local eased = alpha * alpha
-			local posActual = posGnarpy:Lerp(posSpawn, eased)
-			local giro = elapsed * 15
-			local rotacion = CFrame.Angles(0, giro, 0)
-			clonGnarpy:PivotTo(CFrame.new(posActual) * rotacion)
+			-- Suavizado de entrada y salida: arranca y llega despacio.
+			local t = alpha * alpha * (3 - 2 * alpha)
+			local posActual = curva(t)
+			local delta = posActual - posAnterior
+			if delta.Magnitude > 0.01 then
+				dirVuelo = delta.Unit
+			end
+			clonGnarpy:PivotTo(CFrame.lookAt(posActual, posActual + dirVuelo))
+			posAnterior = posActual
 			task.wait()
 			if alpha >= 1 then break end
 		end
