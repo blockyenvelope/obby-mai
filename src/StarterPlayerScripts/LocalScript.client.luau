@@ -95,6 +95,104 @@ local function limpiarPantalla()
 	end
 end
 
+-- === Gestos: animaciones de verdad en los NPCs ===
+-- Una animacion NO puede mover una parte anclada, y los clones anclaban
+-- TODAS sus partes. Por eso quedaban tiesos. Aca se ancla solo la raiz y el
+-- resto cuelga de ella por las articulaciones, que es lo que la animacion
+-- mueve. Si algo falla, se vuelve a anclar todo y queda como estaba antes.
+-- OJO con el tipo de asset. AnimationId solo acepta AssetTypeId 24
+-- ("Animation"). Los emotes del catalogo, como Ghost Float
+-- (93114382609342), son tipo 61 ("EmoteAnimation") y NO sirven aca por mas
+-- que se compren: Roblox contesta "Asset type does not match requested
+-- type". Para saber el tipo de un id, mirar AssetTypeId en
+-- economy.roblox.com/v2/assets/<id>/details
+-- Esta es la nuestra: la animacion de flotar generada y publicada desde tu
+-- cuenta, AssetTypeId 24, 13 keyframes sobre 3 segundos, en bucle.
+-- Si de Roblox hiciera falta una de repuesto: 507776043 (R15Dance2A),
+-- 507770818 (R15Laugh), 507771019, 507777268.
+local ID_GESTO_JOTARO = "134000555871088"          -- JotaroApunta, tuya, tipo 24
+local ID_GESTO_JOTARO_LLEGADA = "110776176669269"  -- JotaroLlegada, tuya, tipo 24
+local ID_GESTO_STAR = "118422180967987"            -- StarLanza, tuya, tipo 24
+-- idEncadenado: si viene, idAnimacion suena UNA vez y al terminar arranca
+-- idEncadenado en bucle. Es para una llegada que desemboca en una pose: la de
+-- llegada termina exactamente en el primer cuadro de la otra, asi que no se
+-- nota el cambio.
+local function reproducirGesto(modelo, idAnimacion, idEncadenado)
+	if not modelo or not idAnimacion or idAnimacion == "" then return nil end
+	local hum = modelo:FindFirstChildWhichIsA("Humanoid")
+	local raiz = modelo:FindFirstChild("HumanoidRootPart")
+	local function volverAAnclar()
+		for _, d in ipairs(modelo:GetDescendants()) do
+			if d:IsA("BasePart") then d.Anchored = true end
+		end
+	end
+	if not raiz then
+		warn(string.format("[GESTO] %s no tiene HumanoidRootPart: queda en pose fija", modelo.Name))
+		return nil
+	end
+	-- Un rig puede animarse sin tener Humanoid: ahi el Animator cuelga de un
+	-- AnimationController. Star Platinum es asi, 83 Motor6D y ningun Humanoid,
+	-- por eso antes quedaba en pose fija.
+	local contenedor: Instance? = hum
+	if not contenedor then
+		contenedor = modelo:FindFirstChildWhichIsA("AnimationController")
+		if not contenedor then
+			local ctrl = Instance.new("AnimationController")
+			ctrl.Parent = modelo
+			contenedor = ctrl
+		end
+	end
+	if not contenedor then
+		warn(string.format("[GESTO] %s: no pude preparar el reproductor de animacion", modelo.Name))
+		return nil
+	end
+	for _, d in ipairs(modelo:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = (d == raiz)
+			d.CanCollide = false
+		end
+	end
+	local animator = contenedor:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = contenedor
+	end
+	local anim = Instance.new("Animation")
+	anim.AnimationId = "rbxassetid://" .. tostring(idAnimacion)
+	local ok, pista = pcall(function() return animator:LoadAnimation(anim) end)
+	if not ok or not pista then
+		warn(string.format("[GESTO] no cargo la animacion %s en %s: %s", tostring(idAnimacion), modelo.Name, tostring(pista)))
+		volverAAnclar()
+		return nil
+	end
+	pista.Looped = (idEncadenado == nil)
+	pista.Priority = Enum.AnimationPriority.Action
+	local okPlay, errPlay = pcall(function() pista:Play() end)
+	if not okPlay then
+		warn(string.format("[GESTO] cargo pero no reprodujo en %s: %s", modelo.Name, tostring(errPlay)))
+		volverAAnclar()
+		return nil
+	end
+	-- Un id del catalogo que este juego no puede usar no tira error: carga, no
+	-- se mueve nada y Length queda en 0. Por eso se revisa un segundo despues,
+	-- que es la unica forma de enterarse de que no anduvo.
+	task.spawn(function()
+		task.wait(1)
+		if pista and pista.Length == 0 then
+			warn(string.format("[GESTO] la animacion %s no se pudo usar en este juego (Length=0). Suele ser que el asset no es del dueno del lugar.", tostring(idAnimacion)))
+		end
+	end)
+	if idEncadenado then
+		pista.Stopped:Connect(function()
+			-- el modelo puede haberse destruido mientras corria la animacion
+			if modelo.Parent then
+				reproducirGesto(modelo, idEncadenado)
+			end
+		end)
+	end
+	return pista
+end
+
 
 -- Las variables de estado viven ahora en el modulo Estado
 local donacionDioEpica
@@ -899,6 +997,8 @@ local function crearEsferaEmpuje(hrp, step, cantidad, tipoForzado)
 				end
 			end
 			clone.Parent = workspace
+			-- Baja flotando y al llegar se acomoda apuntando, sin corte.
+			reproducirGesto(clone, ID_GESTO_JOTARO_LLEGADA, ID_GESTO_JOTARO)
 			return clone
 		end
 	elseif tipoCantidad == -300 then
@@ -4390,7 +4490,9 @@ local function procesarCola(hrp, humanoid, parts)
 					task.wait()
 				end
 
-				task.wait(0.5)
+				-- Antes medio segundo con todo quieto justo al aterrizar. Ahora la
+				-- animacion de llegada ya termino en la pose, asi que basta un respiro.
+				task.wait(0.15)
 
 				local npcsFolder = game:GetService("ReplicatedStorage"):FindFirstChild("NPCs")
 				local jotaroPose2 = npcsFolder and npcsFolder:FindFirstChild("JotaroPose2")
@@ -4416,9 +4518,19 @@ local function procesarCola(hrp, humanoid, parts)
 					end
 					clone2.Parent = workspace
 					clone2:PivotTo(posJotaro)
+					reproducirGesto(clone2, ID_GESTO_JOTARO)
 					esfera = clone2
 					aplicarNombreDonante(esfera)
 				end
+				-- === El lanzamiento de Iggy: numeros para ajustar a gusto ===
+				-- Antes volaba en linea recta y con suavizado de frenado, asi que planeaba
+				-- hasta posarse en vez de ser lanzado. Ahora hay envion, parabola, tumbo en
+				-- el aire y un golpe al llegar.
+				local IGGY_VUELO_SEG = 0.55    -- cuanto tarda Iggy en llegar (antes 0.8)
+				local IGGY_ARCO = 7            -- alto de la parabola, en studs
+				local IGGY_GIROS = 2           -- vueltas en el aire; entero para caer derecho
+				local IGGY_SOBREPASO = 1.8     -- cuanto se pasa de largo antes de acomodarse
+				local IGGY_IMPACTO_SEG = 0.13  -- lo que tarda en volver del sobrepaso
 				local starPlatinum = nil
 				local npcsFolder2 = game:GetService("ReplicatedStorage"):FindFirstChild("NPCs")
 				local starModel = npcsFolder2 and npcsFolder2:FindFirstChild("StarPlatinum")
@@ -4441,6 +4553,7 @@ local function procesarCola(hrp, humanoid, parts)
 						end
 					end
 					starPlatinum.Parent = workspace
+					reproducirGesto(starPlatinum, ID_GESTO_STAR)
 
 					local posJotaroActual = esfera:GetPivot().Position
 					local starInicio = posJotaroActual
@@ -4481,15 +4594,38 @@ local function procesarCola(hrp, humanoid, parts)
 
 					local iggyInicio = starPlatinum and starPlatinum:GetPivot().Position or esfera:GetPivot().Position
 					local iggyFinal = hrp.Position + (-hrp.CFrame.LookVector * 4)
-					local lanzarTotal = 0.8
+					-- Se pasa de largo y despues vuelve: llegar en seco se lee como un corte.
+					local dirLlegada = iggyFinal - iggyInicio
+					local destinoVuelo = iggyFinal
+					if dirLlegada.Magnitude > 0.01 and IGGY_SOBREPASO > 0 then
+						destinoVuelo = iggyFinal + dirLlegada.Unit * IGGY_SOBREPASO
+					end
 					local lanzarInicio = tick()
 					while true do
 						local elapsed = tick() - lanzarInicio
-						local alpha = math.min(elapsed / lanzarTotal, 1)
-						local eased = 1 - (1 - alpha) * (1 - alpha)
-						local posActual = iggyInicio:Lerp(iggyFinal, eased)
-						iggyClone:PivotTo(CFrame.lookAt(posActual, hrp.Position) * CFrame.Angles(0, -math.pi / 2, 0))
+						local alpha = math.min(elapsed / IGGY_VUELO_SEG, 1)
+						-- Horizontal LINEAL a proposito: lo lanzado no frena en el aire. El
+						-- suavizado de frenado que habia antes es lo que lo hacia planear.
+						local posActual = iggyInicio:Lerp(destinoVuelo, alpha)
+						-- y la altura en arco, que es lo que faltaba: antes volaba derecho
+						local altura = math.sin(alpha * math.pi) * IGGY_ARCO
+						local base = CFrame.lookAt(posActual + Vector3.new(0, altura, 0), hrp.Position)
+							* CFrame.Angles(0, -math.pi / 2, 0)
+						-- Vueltas enteras, asi termina mirando a Mai igual que antes. Si el tumbo
+						-- sale de costado en vez de punta a punta, cambia Angles(x,0,0) por
+						-- Angles(0,0,x) en la linea de abajo.
+						iggyClone:PivotTo(base * CFrame.Angles(alpha * math.pi * 2 * IGGY_GIROS, 0, 0))
 						if alpha >= 1 then break end
+						task.wait()
+					end
+					-- El golpe: vuelve del sobrepaso, rapido primero y frenando al final.
+					local impactoInicio = tick()
+					while IGGY_IMPACTO_SEG > 0 and destinoVuelo ~= iggyFinal do
+						local a = math.min((tick() - impactoInicio) / IGGY_IMPACTO_SEG, 1)
+						local suave = 1 - (1 - a) * (1 - a)
+						iggyClone:PivotTo(CFrame.lookAt(destinoVuelo:Lerp(iggyFinal, suave), hrp.Position)
+							* CFrame.Angles(0, -math.pi / 2, 0))
+						if a >= 1 then break end
 						task.wait()
 					end
 				end
@@ -5518,7 +5654,13 @@ moverNiveles = function(cantidadOrTable: any)
 	humanoid.JumpHeight = 6.5
 	activarCamara(hrp)
 
-	procesarCola(hrp, humanoid, parts)
+	-- procesarCola son ~2200 lineas que manipulan modelos que pueden ser
+	-- destruidos a mitad de animacion. Llamada pelada, cualquier error ahi
+	-- adentro se lleva toda la limpieza de abajo: la camara queda tomada,
+	-- WalkSpeed queda en 0, isMoving queda en true y cada donacion que llega
+	-- solo se encola. O sea, el juego queda inservible hasta reconectar.
+	-- Con el pcall la limpieza corre siempre y el error se avisa al final.
+	local okCola, errCola = pcall(procesarCola, hrp, humanoid, parts)
 
 	desactivarCamara()
 	humanoid.WalkSpeed = 23
@@ -5555,6 +5697,9 @@ moverNiveles = function(cantidadOrTable: any)
 	end
 	Estado.esferaActual = nil
 	choqueNombreRival = ""
+	if not okCola then
+		warn("[COLA] procesarCola corto por un error; la limpieza corrio igual: " .. tostring(errCola))
+	end
 	procesarSiguienteEpica()
 end
 
@@ -7372,7 +7517,10 @@ do
 	local plat333 = folder:FindFirstChild("Part_0333")
 	if plat333 then
 		local decal = Instance.new("Decal")
-		decal.Texture = "rbxassetid://99303063201162"
+		-- 99303063201162 es el id del Decal (AssetTypeId 13), y Texture pide el
+		-- de la imagen que lleva adentro (tipo 1). Con el del Decal, Roblox
+		-- contesta "Asset type does not match requested type" y no se ve nada.
+		decal.Texture = "rbxassetid://106834271684974"
 		decal.Face = Enum.NormalId.Top
 		decal.Parent = plat333
 	end
@@ -7528,11 +7676,40 @@ do
 	end)
 end
 -- === DONACION CHEEMGOD (+wins variable: 4/10/30) ===
+-- Red de seguridad de las cinematicas. Cada una son cientos de lineas que
+-- mueven modelos que pueden destruirse en pleno vuelo, y toda su limpieza
+-- (desanclar, WalkSpeed, isMoving, el HUD) esta al final. Un error en medio
+-- dejaba al jugador anclado, sin HUD y con isMoving trabado para siempre: cada
+-- donacion que llegaba despues solo se encolaba y la partida quedaba
+-- inservible hasta reconectar. Esto repite esa limpieza, asi un error cuesta
+-- una animacion cortada y nada mas.
+local function rescatarDeCinematica(err)
+	Estado.isMoving = false
+	currentDirection = 0
+	currentCantidadOriginal = 0
+	currentMovimientosRestantes = 0
+	desactivarCamara()
+	local personaje = player.Character
+	if personaje then
+		local raiz = personaje:FindFirstChild("HumanoidRootPart")
+		if raiz and raiz:IsA("BasePart") then raiz.Anchored = false end
+		local humanoide = personaje:FindFirstChildOfClass("Humanoid")
+		if humanoide then
+			humanoide.WalkSpeed = 23
+			humanoide.JumpHeight = 12
+		end
+	end
+	warn("[CINE] la cinematica corto por un error; se restauro el control: " .. tostring(err))
+end
+
 donacionCheemGod = function(nombreDonante, cantidadWins)
 	if Estado.isMoving then return end
 	Estado.isMoving = true
 	-- Cinematica: fuera el HUD, que solo quede el contador de wins.
 	local devolverPantalla = limpiarPantalla()
+	-- Red de seguridad: el cuerpo de abajo NO se re-indento a proposito, para
+	-- que este arreglo se lea en pocas lineas en vez de en setecientas.
+	local okCine, errCine = pcall(function()
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -8061,6 +8238,10 @@ donacionCheemGod = function(nombreDonante, cantidadWins)
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
+	end)
+	if not okCine then
+		rescatarDeCinematica(errCine)
+	end
 
 	-- Se acabo la cinematica: el HUD vuelve como estaba.
 	devolverPantalla()
@@ -8073,6 +8254,9 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	Estado.isMoving = true
 	-- Cinematica: fuera el HUD, que solo quede el contador de wins.
 	local devolverPantalla = limpiarPantalla()
+	-- Red de seguridad: el cuerpo de abajo NO se re-indento a proposito, para
+	-- que este arreglo se lea en pocas lineas en vez de en setecientas.
+	local okCine, errCine = pcall(function()
 	cantidadWins = cantidadWins or 4
 
 	local character = player.Character or player.CharacterAdded:Wait()
@@ -8817,6 +9001,10 @@ donacionGatoBotas = function(nombreDonante, cantidadWins)
 	currentDirection = 0
 	currentCantidadOriginal = 0
 	currentMovimientosRestantes = 0
+	end)
+	if not okCine then
+		rescatarDeCinematica(errCine)
+	end
 
 	-- Procesar cola epica
 	-- Se acabo la cinematica: el HUD vuelve como estaba.
@@ -9529,7 +9717,11 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if tugOfWarActivo then
 			sumarPoderTug("perro", 300, nombre)
 		elseif Estado.isMoving then
-			if currentDirection == -1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == -300 then
+			-- El 301 es el marcador que lleva un 300 que ya gano un choque (se pone
+			-- en 'currentCantidadOriginal = nuevoStep * 301'). Las ramas del teclado
+			-- ya lo aceptaban y estas dos no, asi que por donacion real el segundo
+			-- choque no se armaba y la donacion se iba a la cola en vez de pelear.
+			if currentDirection == -1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == -300 or currentCantidadOriginal == -301) then
 				choqueActivo = true
 				choqueCantidadRival = 300
 				choqueNombreRival = nombre
@@ -9575,7 +9767,11 @@ DonacionUnificadaEvent.OnClientEvent:Connect(function(nombre, tecla)
 		if tugOfWarActivo then
 			sumarPoderTug("gato", 300, nombre)
 		elseif Estado.isMoving then
-			if currentDirection == 1 and currentMovimientosRestantes > 0 and currentCantidadOriginal == 300 then
+			-- El 301 es el marcador que lleva un 300 que ya gano un choque (se pone
+			-- en 'currentCantidadOriginal = nuevoStep * 301'). Las ramas del teclado
+			-- ya lo aceptaban y estas dos no, asi que por donacion real el segundo
+			-- choque no se armaba y la donacion se iba a la cola en vez de pelear.
+			if currentDirection == 1 and currentMovimientosRestantes > 0 and (currentCantidadOriginal == 300 or currentCantidadOriginal == 301) then
 				choqueActivo = true
 				choqueCantidadRival = -300
 				choqueNombreRival = nombre

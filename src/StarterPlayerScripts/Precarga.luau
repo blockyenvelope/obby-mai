@@ -24,42 +24,61 @@ local MOSTRAR_CARTEL = true
 local POR_TANDA = 15
 
 -- Ids que el codigo crea en el momento: sonidos de donacion, texturas de
--- particulas e imagenes de la ruleta. Los modelos guardados en ReplicatedStorage
--- se recorren solos mas abajo, pero estos no existen como objeto hasta que la
--- donacion los crea, asi que hay que nombrarlos.
+-- particulas, imagenes de la ruleta y animaciones. Los objetos guardados en
+-- ReplicatedStorage se recorren solos mas abajo, pero estos no existen como
+-- objeto hasta que la donacion los crea, asi que hay que nombrarlos.
 --
--- Si agregas un rbxassetid nuevo al codigo, sumalo a esta lista.
-local IDS_DEL_CODIGO: { string } = {
-	"rbxassetid://100549755903436",
-	"rbxassetid://102282748227216",
-	"rbxassetid://102707683080262",
-	"rbxassetid://108845616723931",
-	"rbxassetid://116365749545069",
-	"rbxassetid://121986722857671",
-	"rbxassetid://126052937189969",
-	"rbxassetid://126080436228328",
-	"rbxassetid://128481482662550",
-	"rbxassetid://128971715334462",
-	"rbxassetid://134952585226393",
-	"rbxassetid://136230833655740",
-	"rbxassetid://136828306704086",
-	"rbxassetid://139035852104396",
-	"rbxassetid://139640565761464",
-	"rbxassetid://243660364",
-	"rbxassetid://507770818",
+-- Van separados POR TIPO a proposito. Antes era una sola lista de strings que
+-- se le pasaba cruda a PreloadAsync, y ahi esta el problema: con un string
+-- suelto Roblox no sabe que tipo de asset es, lo intenta como imagen, y los 14
+-- sonidos fallaban con "Asset type does not match requested type". Parecian 30
+-- assets rotos y no habia ninguno: el sonido 70901515575152 carga perfecto y
+-- dura 4.35 segundos, probado a mano en la barra de comandos. Ahora cada id se
+-- envuelve en un objeto de su tipo antes de pedirlo, asi Roblox sabe que buscar
+-- y el reporte de fallos dice la verdad.
+--
+-- Si agregas un rbxassetid nuevo al codigo, sumalo a la lista que corresponda.
+local SONIDOS: { string } = {
+	"rbxassetid://70901515575152",   -- donacion +30
+	"rbxassetid://71442359024089",   -- donacion +80
+	"rbxassetid://74016940266294",   -- donacion +300
+	"rbxassetid://102707683080262",  -- donacion -30
+	"rbxassetid://108845616723931",  -- donacion -80
+	"rbxassetid://121986722857671",  -- donacion -3
+	"rbxassetid://126080436228328",  -- donacion +3
+	"rbxassetid://139035852104396",  -- donacion -300
+	"rbxassetid://102282748227216",  -- sonido base
+	"rbxassetid://126052937189969",  -- win
+	"rbxassetid://128971715334462",  -- Gnarpy
+	"rbxassetid://136230833655740",  -- CheemGod
+	"rbxassetid://139640565761464",  -- el grito
+	"rbxassetid://75285433244979",   -- Za Warudo
+}
+
+local IMAGENES: { string } = {
+	"rbxassetid://100549755903436",  -- ruleta +3
+	"rbxassetid://96507842622452",   -- ruleta -3
+	"rbxassetid://99407562721028",   -- ruleta +30
+	"rbxassetid://75038452957053",   -- ruleta -30
+	"rbxassetid://134952585226393",  -- ruleta +80
+	"rbxassetid://97734759183852",   -- ruleta -80
+	"rbxassetid://128481482662550",  -- ruleta +300
+	"rbxassetid://136828306704086",  -- ruleta -300
+	"rbxassetid://116365749545069",  -- textura de particula
+	"rbxassetid://73392334668289",   -- particula de las calaveras
+	"rbxassetid://243660364",        -- aura
+	-- Va el id de la IMAGEN, no el del Decal. 99303063201162 es el Decal
+	-- (AssetTypeId 13) y Texture pide la imagen de adentro (tipo 1).
+	"rbxassetid://106834271684974", -- calcomania
+}
+
+-- Animaciones de Roblox, tipo 24, que es el unico que sirve en AnimationId.
+-- Los emotes del catalogo son tipo 61 y NO sirven, por mas que se compren.
+local ANIMACIONES: { string } = {
+	"rbxassetid://507770818",   -- R15Laugh, de Roblox
 	"rbxassetid://507771019",
 	"rbxassetid://507776043",
 	"rbxassetid://507777268",
-	"rbxassetid://70901515575152",
-	"rbxassetid://71442359024089",
-	"rbxassetid://73392334668289",
-	"rbxassetid://74016940266294",
-	"rbxassetid://75038452957053",
-	"rbxassetid://75285433244979",
-	"rbxassetid://96507842622452",
-	"rbxassetid://97734759183852",
-	"rbxassetid://99303063201162",
-	"rbxassetid://99407562721028",
 }
 
 local Precarga = {}
@@ -75,7 +94,7 @@ local function tieneArchivo(x: Instance): boolean
 		or x:IsA("ImageLabel") or x:IsA("ImageButton") or x:IsA("Sky")
 end
 
-local function juntarTodo(): { any }
+local function juntarTodo(): ({ any }, Folder)
 	local lista: { any } = {}
 	-- Las mascotas, los cielos y todo lo que el juego clona vive aca.
 	for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -89,10 +108,37 @@ local function juntarTodo(): { any }
 			table.insert(lista, d)
 		end
 	end
-	for _, id in ipairs(IDS_DEL_CODIGO) do
-		table.insert(lista, id)
+	-- Cada id envuelto en un objeto de su tipo: es la unica forma de que
+	-- PreloadAsync sepa que esta pidiendo. El deposito se borra al terminar.
+	local deposito = Instance.new("Folder")
+	deposito.Name = "PrecargaTemporal"
+	deposito.Parent = ReplicatedStorage
+	local soporteImagenes = Instance.new("Part")
+	soporteImagenes.Name = "SoporteImagenes"
+	soporteImagenes.Transparency = 1
+	soporteImagenes.Anchored = true
+	soporteImagenes.CanCollide = false
+	soporteImagenes.Parent = deposito
+
+	for _, id in ipairs(SONIDOS) do
+		local obj = Instance.new("Sound")
+		obj.SoundId = id
+		obj.Parent = deposito
+		table.insert(lista, obj)
 	end
-	return lista
+	for _, id in ipairs(IMAGENES) do
+		local obj = Instance.new("Decal")
+		obj.Texture = id
+		obj.Parent = soporteImagenes
+		table.insert(lista, obj)
+	end
+	for _, id in ipairs(ANIMACIONES) do
+		local obj = Instance.new("Animation")
+		obj.AnimationId = id
+		obj.Parent = deposito
+		table.insert(lista, obj)
+	end
+	return lista, deposito
 end
 
 -- ===================== Cartel =====================
@@ -138,9 +184,10 @@ end
 -- Corre en segundo plano. Devuelve enseguida: el juego no espera.
 function Precarga.iniciar()
 	task.spawn(function()
-		local lista = juntarTodo()
+		local lista, deposito = juntarTodo()
 		local total = #lista
 		if total == 0 then
+			deposito:Destroy()
 			return
 		end
 		local cartel = crearCartel()
@@ -176,6 +223,7 @@ function Precarga.iniciar()
 			end
 		end
 
+		deposito:Destroy()
 		print(string.format("[PRECARGA] %d assets pedidos, %d no cargaron", total, #fallados))
 		for _, cual in ipairs(fallados) do
 			warn("[PRECARGA] no cargo: " .. cual)
